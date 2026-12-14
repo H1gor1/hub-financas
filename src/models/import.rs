@@ -27,6 +27,7 @@ pub enum ImportStatus {
 pub struct ImportBatch {
     pub id: i64,
     pub kind: ImportKind,
+    pub account_id: Option<i64>,
     pub file_name: String,
     pub file_sha256: String,
     #[default]

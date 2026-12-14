@@ -1,0 +1,142 @@
+<script setup lang="ts">
+import { Link, router } from '@inertiajs/vue3';
+import { computed } from 'vue';
+
+import AppLayout from '@/layouts/AppLayout.vue';
+import { formatQuantity } from '@/lib/format';
+import { importKinds, rowActions } from '@/lib/labels';
+
+interface Batch {
+    id: number;
+    kind: string;
+    file_name: string;
+    status: string;
+    summary: {
+        counts?: Record<string, number>;
+        already_confirmed?: boolean;
+        skipped_totals?: number;
+        ignored_sheets?: string[];
+    };
+}
+
+interface Row {
+    id: number;
+    line: number;
+    raw: Record<string, string>;
+    action: string;
+    message: string | null;
+    review_status: string | null;
+}
+
+interface Divergence {
+    code: string;
+    b3_quantity: string;
+    computed_quantity: string | null;
+    matches: boolean;
+}
+
+const props = defineProps<{ batch: Batch; rows: Row[]; divergences: Divergence[] }>();
+
+// O banco (jsonb) não guarda a ordem das chaves: mostramos na ordem da planilha da B3.
+const sheetOrder = [
+    'Entrada/Saída',
+    'Data',
+    'Movimentação',
+    'Produto',
+    'Código de Negociação',
+    'Instituição',
+    'Quantidade',
+    'Preço unitário',
+    'Preço de Fechamento',
+    'Valor da Operação',
+    'Valor Atualizado',
+];
+const position = (col: string) => {
+    const index = sheetOrder.indexOf(col);
+    return index === -1 ? sheetOrder.length : index;
+};
+const columns = computed(() => Object.keys(props.rows[0]?.raw ?? {}).sort((a, b) => position(a) - position(b)));
+const isPreview = computed(() => props.batch.status === 'preview');
+const tone: Record<string, string> = {
+    new: 'text-positive',
+    changed: 'text-accent',
+    manual_conflict: 'text-accent',
+    unrecognized: 'text-negative',
+    error: 'text-negative',
+    duplicate: 'text-muted',
+};
+
+function confirm() {
+    router.post(`/imports/${props.batch.id}/confirm`, {}, { preserveScroll: true });
+}
+</script>
+
+<template>
+    <AppLayout :title="batch.file_name">
+        <p class="mb-4 text-sm text-muted">
+            {{ importKinds[batch.kind] ?? batch.kind }} ·
+            {{ isPreview ? 'prévia: nada foi gravado ainda' : 'confirmada' }}
+            · <Link href="/imports" class="underline">voltar</Link>
+        </p>
+
+        <p v-if="batch.summary.already_confirmed" class="mb-4 text-sm text-negative">
+            Este mesmo arquivo já foi confirmado antes. As linhas aparecem como "já importada" e não serão duplicadas.
+        </p>
+
+        <dl v-if="batch.summary.counts" class="mb-6 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            <div v-for="(count, action) in batch.summary.counts" :key="action">
+                <dt class="inline text-muted">{{ rowActions[action] ?? action }}:</dt>
+                <dd class="num inline font-medium">{{ count }}</dd>
+            </div>
+        </dl>
+
+        <section v-if="divergences.length" class="mb-8">
+            <h2 class="mb-3 text-sm font-semibold text-muted">Posição B3 × posição calculada</h2>
+            <ul class="divide-y divide-line text-sm">
+                <li v-for="d in divergences" :key="d.code" class="flex gap-4 py-2">
+                    <span class="w-24 font-medium">{{ d.code }}</span>
+                    <span class="num">B3: {{ formatQuantity(d.b3_quantity) }}</span>
+                    <span class="num">
+                        Calculado: {{ d.computed_quantity === null ? '—' : formatQuantity(d.computed_quantity) }}
+                    </span>
+                    <span :class="d.matches ? 'text-positive' : 'text-negative'">
+                        {{ d.matches ? 'bate' : 'diverge' }}
+                    </span>
+                </li>
+            </ul>
+        </section>
+
+        <div class="mb-6 overflow-x-auto">
+            <table class="w-full text-left text-sm">
+                <thead class="text-muted">
+                    <tr>
+                        <th class="py-2 pr-3">Linha</th>
+                        <th class="py-2 pr-3">Situação</th>
+                        <th v-for="col in columns" :key="col" class="py-2 pr-3 whitespace-nowrap">{{ col }}</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-line">
+                    <tr v-for="row in rows" :key="row.id">
+                        <td class="num py-2 pr-3">{{ row.line }}</td>
+                        <td class="py-2 pr-3">
+                            <span :class="tone[row.action]">{{ rowActions[row.action] ?? row.action }}</span>
+                            <span v-if="row.message" class="block text-xs text-muted">{{ row.message }}</span>
+                        </td>
+                        <td v-for="col in columns" :key="col" class="py-2 pr-3 whitespace-nowrap">
+                            {{ row.raw[col] }}
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <button
+            v-if="isPreview"
+            type="button"
+            class="rounded border border-accent px-3 py-1 text-sm text-accent"
+            @click="confirm"
+        >
+            Confirmar importação
+        </button>
+    </AppLayout>
+</template>

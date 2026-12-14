@@ -69,6 +69,20 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | Conta, ativo e tipo de um lançamento não são editáveis na grade (exclua e lance de novo). | Mudar o ativo exigiria recalcular dois ativos; raro e propenso a erro. |
 | 14/12/2026 | Grade aceita número digitado no jeito brasileiro ("1.234,56", "R$ 10,5") via `parseDecimalBR`. | Teclado numérico pt-BR. |
 
+## Fase 1 — Task 8 (importação B3)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | **A conta é escolhida no upload da Movimentação** (`import_batches.account_id`). | A planilha da B3 traz a instituição, mas não a conta do sistema; adivinhar pelo nome erraria quando há duas contas na mesma corretora. |
+| 14/12/2026 | **Três passos: prévia → confirmar → revisão.** A prévia só grava `import_batches`/`import_rows`; nenhum lançamento muda antes do "Confirmar". | O usuário vê o que vai acontecer (novas, alteradas, já importadas, editadas à mão, para revisar) antes de qualquer gravação. |
+| 14/12/2026 | **Idempotência por `key_hash` (data, tipo, produto, entrada/saída + nº da ocorrência) e `content_hash` (quantidade, preço, valor).** Mesmo key + mesmo conteúdo = "já importada"; mesmo key + conteúdo diferente = "alterada". Duas linhas idênticas no mesmo arquivo viram dois lançamentos (a ocorrência entra na chave). | Reimportar o mesmo arquivo não duplica nada, e correção de nota pela corretora atualiza o lançamento em vez de criar outro. |
+| 14/12/2026 | **Campo editado à mão (`locked_fields`) nunca é sobrescrito pela importação**; os outros campos da mesma linha recebem o valor novo. | Regra da especificação: edição manual vence a planilha. |
+| 14/12/2026 | **Lançamento apagado à mão não é recriado** ao reimportar (a busca pelo `key_hash` inclui os excluídos). | Se o usuário apagou, foi de propósito. |
+| 14/12/2026 | **Tipo desconhecido (ex.: "Leilão de Fração") e grupamento vão para a fila de revisão**; o usuário escolhe o tipo (e o ativo, se quiser) ou ignora. | Nunca descartar linha em silêncio nem adivinhar fator de grupamento. |
+| 14/12/2026 | **"Desdobro" sem fator vira bonificação a custo zero** das ações recebidas (a planilha traz a quantidade creditada, não a proporção). | Mesmo efeito na quantidade e no custo total; o preço médio cai como num desdobramento. |
+| 14/12/2026 | **A Posição B3 só informa divergência** (quantidade da B3 × calculada pelos lançamentos), nunca corrige. A data da foto é o dia de hoje em São Paulo. | A fonte da verdade são os lançamentos; a planilha de posição não traz data. |
+| 14/12/2026 | **Ativo novo criado pela importação recebe classe pelo sufixo do código** (11 → FII, 32–39 → BDR, 3–8 → ação). | Bom o bastante para a B3; a classe é editável na tela de ativos. |
+
 ## Pedidos do usuário em 14/12/2026 (18:45)
 
 | Data | Decisão | Por quê |

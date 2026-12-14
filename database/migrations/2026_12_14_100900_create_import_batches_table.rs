@@ -6,6 +6,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .create("import_batches", |table| {
             table.id();
             table.enumeration("kind", ["b3_position", "b3_movement", "cotahist"]);
+            // Conta onde os lançamentos da Movimentação vão cair (a planilha da B3 não diz)...
+            table.foreign_id("account_id").nullable().constrained().null_on_delete();
             table.string("file_name");
             table.string("file_sha256").length(64);
             table.enumeration("status", ["preview", "confirmed", "discarded"]).default("preview");

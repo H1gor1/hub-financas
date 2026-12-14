@@ -1,0 +1,269 @@
+//! Importação da B3 via HTTP: prévia → confirmar → revisão. Planilhas fictícias geradas em memória.
+
+use app::models::{
+    Account, AccountKind, ImportBatch, ImportRow, Institution, InstitutionKind, Origin, ReviewStatus, RowAction,
+    Transaction,
+};
+use app::services::import::divergence;
+use laravel::http::client::Attachment;
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use rust_xlsxwriter::Workbook;
+
+const PRODUCT: &str = "ABCD3 - EMPRESA FICTICIA S.A.";
+
+#[laravel::test]
+async fn reimport_same_file_is_all_duplicate(app: Application) {
+    let account = account().await;
+    let file = movements(&[buy("02/01/2026", 100.0, 10.0), buy("05/01/2026", 50.0, 12.0)]);
+
+    let first = upload_movements(&app, &file, account.id).await;
+    confirm(&app, &first).await;
+    assert_eq!(Transaction::query().count().await.unwrap(), 2);
+
+    let second = upload_movements(&app, &file, account.id).await;
+    assert!(second.summary["already_confirmed"].as_bool().unwrap());
+    assert!(rows(&second).await.iter().all(|row| row.action == RowAction::Duplicate));
+
+    confirm(&app, &second).await;
+    assert_eq!(Transaction::query().count().await.unwrap(), 2);
+}
+
+#[laravel::test]
+async fn two_identical_buys_create_two_transactions(app: Application) {
+    let account = account().await;
+    let file = movements(&[buy("02/01/2026", 100.0, 10.0), buy("02/01/2026", 100.0, 10.0)]);
+
+    let batch = upload_movements(&app, &file, account.id).await;
+    assert!(rows(&batch).await.iter().all(|row| row.action == RowAction::New));
+    confirm(&app, &batch).await;
+
+    assert_eq!(Transaction::query().count().await.unwrap(), 2);
+}
+
+#[laravel::test]
+async fn changed_row_respects_locked_fields(app: Application) {
+    let account = account().await;
+    let batch = upload_movements(&app, &movements(&[buy("02/01/2026", 100.0, 10.0)]), account.id).await;
+    confirm(&app, &batch).await;
+
+    let entry = Transaction::query().first().await.unwrap().unwrap();
+    app.patch(format!("/transactions/{}", entry.id))
+        .json(json!({ "unit_price": "11" }))
+        .await
+        .assert_redirect();
+
+    // A corretora corrigiu a nota: mesmo dia, mesmo papel, preço e valor novos.
+    let corrected = upload_movements(&app, &movements(&[buy("02/01/2026", 100.0, 12.0)]), account.id).await;
+    let row = rows(&corrected).await.remove(0);
+    assert_eq!(row.action, RowAction::ManualConflict);
+    confirm(&app, &corrected).await;
+
+    let entry = Transaction::find(entry.id).await.unwrap().unwrap();
+    assert_eq!(
+        number(&entry.unit_price),
+        Some("11".parse().unwrap()),
+        "campo editado à mão fica como está"
+    );
+    assert_eq!(
+        number(&entry.gross_amount),
+        Some("1200".parse().unwrap()),
+        "campo livre recebe o valor novo"
+    );
+}
+
+#[laravel::test]
+async fn unknown_kind_goes_to_review_queue(app: Application) {
+    let account = account().await;
+    let batch = upload_movements(&app, &movements(&[auction("20/01/2026")]), account.id).await;
+    assert_eq!(rows(&batch).await[0].action, RowAction::Unrecognized);
+
+    confirm(&app, &batch).await;
+
+    let row = rows(&batch).await.remove(0);
+    assert_eq!(row.review_status, ReviewStatus::Pending);
+    assert_eq!(
+        Transaction::query().count().await.unwrap(),
+        0,
+        "nada é criado sem decisão do usuário"
+    );
+    app.get("/imports/review")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Imports/Review")
+        .has("rows");
+}
+
+#[laravel::test]
+async fn resolving_review_item_creates_transaction_with_origin_import_b3(app: Application) {
+    let account = account().await;
+    let batch = upload_movements(&app, &movements(&[auction("20/01/2026")]), account.id).await;
+    confirm(&app, &batch).await;
+    let row = rows(&batch).await.remove(0);
+
+    app.post(format!("/import-rows/{}/resolve", row.id))
+        .json(json!({ "kind": "dividend", "asset_id": null }))
+        .await
+        .assert_redirect();
+
+    let row = ImportRow::find(row.id).await.unwrap().unwrap();
+    assert_eq!(row.review_status, ReviewStatus::Resolved);
+    let entry = Transaction::find(row.transaction_id.expect("linha ligada ao lançamento"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(entry.origin, Origin::ImportB3);
+    assert_eq!(entry.account_id, account.id);
+    assert_eq!(number(&entry.gross_amount), Some("9.9".parse().unwrap()));
+}
+
+#[laravel::test]
+async fn position_import_reports_divergence(app: Application) {
+    let account = account().await;
+    let batch = upload_movements(&app, &movements(&[buy("02/01/2026", 100.0, 10.0)]), account.id).await;
+    confirm(&app, &batch).await;
+
+    let file = positions(&[("ABCD3", 90.0), ("WXYZ11", 10.0)]);
+    app.post("/imports")
+        .attach("file", Attachment::from_data(file, "posicao.xlsx"))
+        .form([("kind", "b3_position")])
+        .await
+        .assert_redirect();
+    let batch = latest_batch().await;
+
+    let report = divergence::report(&rows(&batch).await).await.unwrap();
+    let abcd = report.iter().find(|d| d.code == "ABCD3").unwrap();
+    assert!(!abcd.matches);
+    assert_eq!(abcd.computed_quantity.as_deref(), Some("100"));
+    let unknown = report.iter().find(|d| d.code == "WXYZ11").unwrap();
+    assert_eq!(unknown.computed_quantity, None);
+
+    app.get(format!("/imports/{}", batch.id))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Imports/Preview")
+        .has("divergences");
+}
+
+// --- apoio ---------------------------------------------------------------
+
+type Row = [&'static str; 4];
+
+/// Compra liquidada: (data, quantidade, preço) → valor = quantidade × preço.
+fn buy(date: &'static str, qty: f64, price: f64) -> (Row, [f64; 3]) {
+    (
+        ["Credito", date, "Transferência - Liquidação", PRODUCT],
+        [qty, price, qty * price],
+    )
+}
+
+/// Tipo que o sistema não conhece: tem que ir para a revisão.
+fn auction(date: &'static str) -> (Row, [f64; 3]) {
+    (["Credito", date, "Leilão de Fração", PRODUCT], [1.0, 9.9, 9.9])
+}
+
+fn movements(rows: &[(Row, [f64; 3])]) -> Vec<u8> {
+    let header = [
+        "Entrada/Saída",
+        "Data",
+        "Movimentação",
+        "Produto",
+        "Instituição",
+        "Quantidade",
+        "Preço unitário",
+        "Valor da Operação",
+    ];
+    let mut workbook = Workbook::new();
+    let sheet = workbook.add_worksheet();
+    sheet.set_name("Movimentação").unwrap();
+    sheet.write_row(0, 0, header).unwrap();
+    for (i, ([dir, date, kind, product], [qty, price, value])) in rows.iter().enumerate() {
+        let line = i as u32 + 1;
+        sheet
+            .write_row(line, 0, [*dir, *date, *kind, *product, "CORRETORA FICTICIA S.A."])
+            .unwrap();
+        sheet.write_row(line, 5, [*qty, *price, *value]).unwrap();
+    }
+    workbook.save_to_buffer().unwrap()
+}
+
+fn positions(rows: &[(&str, f64)]) -> Vec<u8> {
+    let header = [
+        "Produto",
+        "Instituição",
+        "Código de Negociação",
+        "Quantidade",
+        "Preço de Fechamento",
+        "Valor Atualizado",
+    ];
+    let mut workbook = Workbook::new();
+    let sheet = workbook.add_worksheet();
+    sheet.set_name("Acoes").unwrap();
+    sheet.write_row(0, 0, header).unwrap();
+    for (i, (code, qty)) in rows.iter().enumerate() {
+        let line = i as u32 + 1;
+        sheet
+            .write_row(line, 0, ["PRODUTO FICTICIO", "CORRETORA FICTICIA S.A.", code])
+            .unwrap();
+        sheet.write_row(line, 3, [*qty, 10.0, qty * 10.0]).unwrap();
+    }
+    workbook.save_to_buffer().unwrap()
+}
+
+async fn upload_movements(app: &Application, file: &[u8], account_id: i64) -> ImportBatch {
+    app.post("/imports")
+        .attach("file", Attachment::from_data(file.to_vec(), "movimentacao.xlsx"))
+        .form([("kind", "b3_movement"), ("account_id", &account_id.to_string())])
+        .await
+        .assert_redirect();
+    latest_batch().await
+}
+
+async fn confirm(app: &Application, batch: &ImportBatch) {
+    app.post(format!("/imports/{}/confirm", batch.id))
+        .await
+        .assert_redirect();
+}
+
+async fn latest_batch() -> ImportBatch {
+    ImportBatch::query()
+        .order_by(ImportBatch::id.desc())
+        .first()
+        .await
+        .unwrap()
+        .expect("lote criado")
+}
+
+async fn rows(batch: &ImportBatch) -> Vec<ImportRow> {
+    ImportRow::query()
+        .filter(ImportRow::import_batch_id.eq(batch.id))
+        .order_by(ImportRow::line)
+        .get()
+        .await
+        .unwrap()
+}
+
+async fn account() -> Account {
+    let broker = create!(Institution {
+        name: "Corretora",
+        kind: InstitutionKind::BrBroker
+    })
+    .await
+    .unwrap();
+    create!(Account {
+        institution_id: broker.id,
+        name: "Investimentos",
+        kind: AccountKind::Brokerage
+    })
+    .await
+    .unwrap()
+}
+
+/// Compara pelo valor (o banco devolve 11.00000000).
+fn number(value: &Option<laravel::numeric::Decimal>) -> Option<rust_decimal::Decimal> {
+    value
+        .as_ref()
+        .map(|v| v.to_string().parse::<rust_decimal::Decimal>().unwrap().normalize())
+}

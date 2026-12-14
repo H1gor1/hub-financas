@@ -82,8 +82,16 @@ fn to_event(entry: &Transaction) -> Result<Option<LedgerEvent>, String> {
             unit_price: price()?,
             fees,
         },
-        TransactionKind::Split => LedgerEvent::Split {
-            factor: required(entry.ratio.as_ref(), "fator")?,
+        // Desdobramento importado da B3 traz as ações novas, não o fator: entram a custo zero,
+        // o que dá a mesma quantidade e o mesmo custo total...
+        TransactionKind::Split => match (&entry.ratio, &entry.quantity) {
+            (None, Some(quantity)) => LedgerEvent::Bonus {
+                qty: to_rust(quantity),
+                unit_cost: rust_decimal::Decimal::ZERO,
+            },
+            _ => LedgerEvent::Split {
+                factor: required(entry.ratio.as_ref(), "fator")?,
+            },
         },
         TransactionKind::ReverseSplit => LedgerEvent::ReverseSplit {
             factor: required(entry.ratio.as_ref(), "fator")?,

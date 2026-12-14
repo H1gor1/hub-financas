@@ -56,3 +56,23 @@ export const transactionKinds: Record<string, string> = {
     initial_balance: 'Saldo inicial',
     position_adjustment: 'Ajuste de posição',
 };
+
+export const importKinds: Record<string, string> = {
+    b3_movement: 'B3 — Movimentação',
+    b3_position: 'B3 — Posição',
+};
+
+export const importStatuses: Record<string, string> = {
+    preview: 'Prévia',
+    confirmed: 'Confirmada',
+    discarded: 'Descartada',
+};
+
+export const rowActions: Record<string, string> = {
+    new: 'Nova',
+    changed: 'Alterada',
+    duplicate: 'Já importada',
+    unrecognized: 'Revisar',
+    error: 'Erro',
+    manual_conflict: 'Editada à mão',
+};

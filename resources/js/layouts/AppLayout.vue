@@ -7,6 +7,7 @@ const links = [
     { href: '/accounts', label: 'Contas' },
     { href: '/assets', label: 'Ativos' },
     { href: '/transactions', label: 'Lançamentos' },
+    { href: '/imports', label: 'Importar' },
 ];
 </script>
 

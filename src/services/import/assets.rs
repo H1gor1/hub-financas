@@ -1,0 +1,31 @@
+//! Acha o ativo pelo código de negociação; se não existir, cadastra com a classe mais provável.
+
+use laravel::model::create;
+
+use crate::models::{Asset, AssetClass, Origin, PriceSource};
+
+pub async fn find_or_create(ticker: &str) -> laravel::Result<Asset> {
+    if let Some(asset) = Asset::query().filter(Asset::symbol.eq(ticker)).first().await? {
+        return Ok(asset);
+    }
+
+    create!(Asset {
+        symbol: ticker,
+        name: ticker,
+        class: guess_class(ticker),
+        price_source: PriceSource::Brapi,
+        origin: Origin::ImportB3,
+    })
+    .await
+}
+
+/// Palpite pelo final do código (o usuário corrige na tela de ativos, e a correção fica travada).
+fn guess_class(ticker: &str) -> AssetClass {
+    let digits: String = ticker.chars().skip_while(|c| c.is_ascii_alphabetic()).collect();
+    match digits.as_str() {
+        "11" => AssetClass::Fii,
+        "32" | "33" | "34" | "35" | "39" => AssetClass::Bdr,
+        "3" | "4" | "5" | "6" | "7" | "8" => AssetClass::Stock,
+        _ => AssetClass::Other,
+    }
+}

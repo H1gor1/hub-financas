@@ -2746,11 +2746,15 @@ name = "patrimonio"
 version = "0.1.0"
 dependencies = [
  "domain",
+ "hex",
+ "importers",
  "laravel-rust",
  "mimalloc",
  "rust_decimal",
+ "rust_xlsxwriter",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror",
  "tokio",
  "tracing",
