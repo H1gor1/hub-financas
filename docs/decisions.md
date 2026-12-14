@@ -35,3 +35,14 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | Seeder | `#[seeder(default)] pub async fn database()` | `database/seeders/mod.rs` |
 | Teste HTTP | `#[laravel::test] async fn t(app: Application)` + `app.get("/").await.assert_ok().assert_inertia().component("Home")` | `tests/` |
 | Comandos | `cargo run -- migrate`, `cargo run -- key:generate`, `cargo run -- queue:work`, `laravel route:list` | — |
+
+## Fase 1 — Task 5 (modelo de dados)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | `locked_fields` é `jsonb` (array de nomes de coluna), não `text[]`. | O schema builder e os models do framework suportam JSON nativamente (`Json<Vec<String>>`); `text[]` exigiria SQL bruto e tipo customizado. |
+| 14/12/2026 | Timestamps são `timestamp without time zone` gravados em UTC (padrão do framework), não `timestamptz`. | É o que `table.timestamps()` gera; o framework sempre grava e lê em UTC. Datas de negócio continuam `date`. |
+| 14/12/2026 | Auditoria por um único trigger genérico `audit_row_change()` (compara `to_jsonb(OLD)` × `to_jsonb(NEW)`), ligado por `schema::audit(tx, "tabela")`. Ator/origem via `audit::set_actor(tx, ...)` (`set_config(..., true)`, vale só na transação). Sem ator: `system`. | Nenhuma escrita escapa, nem SQL direto. `updated_at` não gera linha. Exclusão lógica vira ação `soft_delete`; desfazer vira `restore`. |
+| 14/12/2026 | `positions_daily` guarda uma linha por data **com evento**, não por dia corrido; `account_id` nulo = consolidado no CPF. | Mesma informação com muito menos linhas; o gráfico preenche os dias sem evento com a última posição. |
+| 14/12/2026 | Colunas comuns de tabela editável (`origin`, `manually_edited`, `locked_fields`, `deleted_at`, timestamps) vêm de `schema::editable_columns(table)`. | Uma regra, um lugar (como um trait de migration no Laravel PHP). |
+| 14/12/2026 | Seeder `demo` cria 1 instituição, 1 conta, 1 ativo (`EXMP3`) e 2 compras fictícias; usa `first_or_create`, então pode rodar de novo sem duplicar. | Dados de exemplo sem nada real (repo público). |

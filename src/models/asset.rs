@@ -1,0 +1,59 @@
+use laravel::db::Json;
+use laravel::model::model;
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use super::Origin;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetClass {
+    Stock,
+    Fii,
+    Etf,
+    Bdr,
+    FixedIncome,
+    CdiBox,
+    Crypto,
+    Currency,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum PriceSource {
+    Brapi,
+    Coingecko,
+    CdiCalc,
+    Manual,
+    None,
+}
+
+#[model]
+pub struct Asset {
+    pub id: i64,
+    pub symbol: String,
+    pub name: String,
+    pub class: AssetClass,
+    #[default]
+    pub currency: String,
+    pub sector: Option<String>,
+    pub cnpj: Option<String>,
+    pub cvm_code: Option<String>,
+    #[default]
+    pub is_financial: bool,
+    #[default]
+    pub price_source: PriceSource,
+    pub tax_category: Option<String>,
+    pub ledger_error: Option<String>,
+    #[default]
+    pub origin: Origin,
+    #[default]
+    pub manually_edited: bool,
+    #[default]
+    pub locked_fields: Json<Vec<String>>,
+    pub deleted_at: Option<Timestamp>,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
+}
