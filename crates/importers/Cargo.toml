@@ -1,0 +1,19 @@
+[package]
+name = "importers"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Leitura das planilhas da B3 (sem IO de banco): converte linhas em dados tipados com hash."
+
+[dependencies]
+calamine = { version = "0.32", features = ["dates"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+rust_decimal.workspace = true
+thiserror.workspace = true
+sha2 = "0.10"
+hex = "0.4"
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+rust_decimal_macros.workspace = true
+rust_xlsxwriter = "0.92"
