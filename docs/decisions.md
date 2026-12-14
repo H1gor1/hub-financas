@@ -46,3 +46,14 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | `positions_daily` guarda uma linha por data **com evento**, não por dia corrido; `account_id` nulo = consolidado no CPF. | Mesma informação com muito menos linhas; o gráfico preenche os dias sem evento com a última posição. |
 | 14/12/2026 | Colunas comuns de tabela editável (`origin`, `manually_edited`, `locked_fields`, `deleted_at`, timestamps) vêm de `schema::editable_columns(table)`. | Uma regra, um lugar (como um trait de migration no Laravel PHP). |
 | 14/12/2026 | Seeder `demo` cria 1 instituição, 1 conta, 1 ativo (`EXMP3`) e 2 compras fictícias; usa `first_or_create`, então pode rodar de novo sem duplicar. | Dados de exemplo sem nada real (repo público). |
+
+## Fase 1 — Task 6 (cadastros e grade)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | Handlers em `src/http/handlers/` (não `controllers/`, como dizia o plano). | É a convenção do framework; o plano foi escrito antes do spike. |
+| 14/12/2026 | Exclusão lógica feita à mão (`deleted_at` + filtro `deleted_at.is_null()`). | O Laravel for Rust 0.3.0 não tem `SoftDeletes`. |
+| 14/12/2026 | Edição pela grade = `PATCH` só com o campo alterado (`Sometimes<T>`); o handler acrescenta o campo a `locked_fields` e marca `manually_edited` (`actions::manual_edit::lock`). | Uma regra só para "manual vence a importação". |
+| 14/12/2026 | Ator da auditoria vem de `http::actor::Actor` (extensão da requisição posta pelo middleware do Authelia na Task 10); sem ele, `local`. | Dev e testes funcionam sem proxy; em produção o middleware recusa quem não vier do Authelia. |
+| 14/12/2026 | Testes de frontend com o Vitest embutido no `vite-plus` (`npm test` → `vp test run`, import de `vite-plus/test`). | Instalar outro `vitest` conflita com a versão do `vite-plus`. |
+| 14/12/2026 | AG Grid Community 37 com `themeQuartz.withParams` ligado às variáveis CSS do app. | Segue claro/escuro sem JS e não fica com a cara padrão. |

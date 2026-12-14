@@ -6,6 +6,53 @@
 @source not '../../storage';
 @source not '../../target';
 
-@theme {
+/* Modo escuro pela classe `dark` no <html> (alternado pelo usuário, padrão do sistema). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Tokens: neutros + uma única cor de destaque (verde-azulado). Verde/vermelho só para variação.
+ * Sem gradiente, sombra pesada, glow ou vidro; bordas de 1px.
+ */
+:root {
+    --surface: #ffffff;
+    --surface-muted: #f6f6f5;
+    --text: #1c1c1a;
+    --text-muted: #62625e;
+    --border: #e2e2df;
+    --accent: #0f766e;
+    --positive: #15803d;
+    --negative: #b91c1c;
+}
+
+.dark {
+    --surface: #161615;
+    --surface-muted: #1e1e1d;
+    --text: #ececea;
+    --text-muted: #a3a39e;
+    --border: #2f2f2d;
+    --accent: #2dd4bf;
+    --positive: #4ade80;
+    --negative: #f87171;
+}
+
+@theme inline {
     --font-sans: ui-sans-serif, system-ui, sans-serif;
+    --color-surface: var(--surface);
+    --color-surface-muted: var(--surface-muted);
+    --color-text: var(--text);
+    --color-muted: var(--text-muted);
+    --color-line: var(--border);
+    --color-accent: var(--accent);
+    --color-positive: var(--positive);
+    --color-negative: var(--negative);
+}
+
+body {
+    background: var(--surface);
+    color: var(--text);
+}
+
+.num {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
 }
