@@ -113,7 +113,7 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | **CSV com BOM UTF-8, `;`, vírgula decimal, sem separador de milhar e datas dd/mm/aaaa; resultado % em pontos percentuais.** | É o que o Excel em pt-BR abre direto, com acentos corretos. |
 | 14/12/2026 | **XLSX com números e datas como células numéricas** (formatos `R$`, `0,00%`, `dd/mm/aaaa`); `%` guardado como fração. | Somas, filtros e gráficos funcionam sem converter texto. |
 | 14/12/2026 | **Rotas `GET /portfolio/export.csv` e `.xlsx` num sub-recurso `portfolio_exports`.** | Mantém `portfolio` só com `index`, como pede o AGENTS.md. |
-| 14/12/2026 | **Modo privado mascara montantes (inclusive o resultado em R$), mas não percentuais.** | Percentual não revela quanto dinheiro há. |
+| 14/12/2026 | **Modo privado mascara montantes e quantidades, mas não percentuais.** | Percentual não revela quanto dinheiro há. |
 | 14/12/2026 | **"Carteira" vira a primeira aba e o destino da marca.** Sem gráfico de evolução por enquanto. | Ainda não há histórico de preços para desenhar a curva (fase 2). |
 
 ## Fase 1 — Task 10 (Authelia)

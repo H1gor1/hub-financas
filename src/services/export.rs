@@ -79,10 +79,15 @@ fn number(value: Option<&Decimal>) -> String {
 }
 
 fn text(value: &str) -> String {
-    if value.contains([';', '"', '\n', '\r']) {
-        format!("\"{}\"", value.replace('"', "\"\""))
+    let prefix = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        "'"
     } else {
-        value.to_string()
+        ""
+    };
+    if value.contains([';', '"', '\n', '\r']) {
+        format!("\"{prefix}{}\"", value.replace('"', "\"\""))
+    } else {
+        format!("{prefix}{value}")
     }
 }
 
@@ -93,7 +98,8 @@ fn br_date(date: Date) -> String {
 pub fn xlsx(holdings: &[Holding]) -> Result<Vec<u8>, XlsxError> {
     let header = Format::new().set_bold();
     let money = Format::new().set_num_format("\"R$\" #,##0.00");
-    let quantity = Format::new().set_num_format("#,##0.##########");
+    let integer = Format::new().set_num_format("#,##0");
+    let fractional = Format::new().set_num_format("#,##0.##########");
     let percent = Format::new().set_num_format("0.00%");
     let date = Format::new().set_num_format("dd/mm/yyyy");
 
@@ -111,8 +117,13 @@ pub fn xlsx(holdings: &[Holding]) -> Result<Vec<u8>, XlsxError> {
         sheet.write_string(row, 2, class_label(&holding.class))?;
         sheet.write_string(row, 3, &holding.accounts)?;
 
+        let quantity = if holding.quantity.is_integer() {
+            &integer
+        } else {
+            &fractional
+        };
         let numbers = [
-            (4, Some(&holding.quantity), &quantity),
+            (4, Some(&holding.quantity), quantity),
             (5, Some(&holding.avg_price), &money),
             (6, Some(&holding.total_cost), &money),
             (7, holding.last_price.as_ref(), &money),

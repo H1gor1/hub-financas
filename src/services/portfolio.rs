@@ -38,30 +38,32 @@ pub struct Summary {
 }
 
 pub async fn holdings() -> laravel::Result<Vec<Holding>> {
-    // `DISTINCT ON` pega a linha mais recente de cada grupo (posição por ativo/conta, preço por código).
+    // Contas zeradas somem da foto diária. Só vale a custódia na data do último consolidado.
     let rows = db::query!(
         "WITH latest AS ( \
-             SELECT DISTINCT ON (asset_id, coalesce(account_id, 0)) asset_id, account_id, quantity, total_cost, avg_price \
+             SELECT DISTINCT ON (asset_id) asset_id, on_date, quantity, total_cost, avg_price \
              FROM positions_daily \
-             ORDER BY asset_id, coalesce(account_id, 0), on_date DESC \
+             WHERE account_id IS NULL \
+             ORDER BY asset_id, on_date DESC \
          ), prices AS ( \
-             SELECT DISTINCT ON (code) code, close_price, snapshot_on \
+             SELECT DISTINCT ON (upper(code)) upper(code) AS code, close_price, snapshot_on \
              FROM b3_position_snapshots \
              WHERE close_price IS NOT NULL \
-             ORDER BY code, snapshot_on DESC, id DESC \
+             ORDER BY upper(code), snapshot_on DESC, id DESC \
          ) \
          SELECT a.id, a.symbol, a.name, a.class::text AS class, \
                 total.quantity, total.avg_price, total.total_cost, \
                 prices.close_price, prices.snapshot_on, \
                 coalesce(( \
                     SELECT string_agg(acc.name, ', ' ORDER BY acc.name) \
-                    FROM latest per_account JOIN accounts acc ON acc.id = per_account.account_id \
-                    WHERE per_account.asset_id = a.id AND per_account.quantity > 0 \
+                    FROM positions_daily per_account JOIN accounts acc ON acc.id = per_account.account_id \
+                    WHERE per_account.asset_id = total.asset_id \
+                      AND per_account.on_date = total.on_date AND per_account.quantity > 0 \
                 ), '') AS accounts \
          FROM latest total \
          JOIN assets a ON a.id = total.asset_id \
-         LEFT JOIN prices ON prices.code = a.symbol \
-         WHERE total.account_id IS NULL AND total.quantity > 0 AND a.deleted_at IS NULL \
+         LEFT JOIN prices ON prices.code = upper(a.symbol) \
+         WHERE total.quantity > 0 AND a.deleted_at IS NULL \
          ORDER BY a.class, a.symbol"
     )
     .select()
@@ -70,7 +72,7 @@ pub async fn holdings() -> laravel::Result<Vec<Holding>> {
     rows.into_iter()
         .map(|row| {
             let quantity: Decimal = row.try_get("quantity")?;
-            let total_cost: Decimal = row.try_get("total_cost")?;
+            let total_cost = row.try_get::<Decimal>("total_cost")?.round(2);
             let avg_price: Decimal = row.try_get("avg_price")?;
             let last_price: Option<Decimal> = row.try_get("close_price")?;
             let market_value = last_price
@@ -87,11 +89,11 @@ pub async fn holdings() -> laravel::Result<Vec<Holding>> {
                 result_pct: result.as_ref().and_then(|result| fraction(result, &total_cost)),
                 quantity: quantity.normalized(),
                 avg_price: avg_price.normalized(),
-                total_cost: total_cost.round(2),
+                total_cost,
                 last_price: last_price.map(|price| price.normalized()),
                 price_on: row.try_get("snapshot_on")?,
                 market_value,
-                result: result.map(|result| result.round(2)),
+                result,
             })
         })
         .collect()

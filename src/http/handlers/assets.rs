@@ -15,6 +15,7 @@ use crate::models::{Asset, AssetClass, Origin, PriceSource};
 #[validate(anyone)]
 pub struct NewAsset {
     #[validate(required, max_length(40), unique(Asset::symbol))]
+    #[transform(uppercase)]
     pub symbol: String,
     #[validate(required, max_length(160))]
     pub name: String,
@@ -30,6 +31,9 @@ pub struct NewAsset {
 #[laravel::input(fills = Asset)]
 #[validate(anyone)]
 pub struct EditAsset {
+    #[validate(required, max_length(40), unique(Asset::symbol, ignore = route("asset")))]
+    #[transform(uppercase)]
+    pub symbol: Sometimes<String>,
     #[validate(required, max_length(160))]
     pub name: Sometimes<String>,
     pub class: Sometimes<AssetClass>,
@@ -44,6 +48,7 @@ pub struct EditAsset {
 impl EditAsset {
     fn sent_fields(&self) -> Vec<&'static str> {
         [
+            ("symbol", self.symbol.is_missing()),
             ("name", self.name.is_missing()),
             ("class", self.class.is_missing()),
             ("currency", self.currency.is_missing()),

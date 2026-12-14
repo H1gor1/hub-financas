@@ -22,7 +22,7 @@ interface Asset {
 defineProps<{ assets: Asset[] }>();
 
 const columns: GridColumn[] = [
-    { field: 'symbol', header: 'Código', pinned: true, editable: false },
+    { field: 'symbol', header: 'Código', pinned: true },
     { field: 'name', header: 'Nome' },
     { field: 'class', header: 'Classe', type: 'choice', options: assetClasses },
     { field: 'currency', header: 'Moeda' },

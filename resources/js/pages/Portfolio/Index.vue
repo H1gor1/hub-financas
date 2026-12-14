@@ -53,7 +53,12 @@ const columns: GridColumn[] = [
     { field: 'result_pct', header: 'Resultado %', type: 'signedPercent' },
 ];
 
-const gain = computed(() => Number(props.summary.result) >= 0);
+const resultColor = computed(() => {
+    const result = Number(props.summary.result);
+    if (result > 0) return 'text-hero-gain';
+    if (result < 0) return 'text-hero-loss';
+    return 'text-hero-label';
+});
 const unpriced = computed(() => Number(props.summary.unpriced_cost) > 0);
 const lastPriceOn = computed(() =>
     props.holdings
@@ -68,12 +73,12 @@ const lastPriceOn = computed(() =>
     <AppLayout title="Carteira">
         <template #summary>
             <div class="mt-[38px] max-[800px]:mt-[28px]">
-                <p class="text-[20px] tracking-[-0.5px] text-hero-label">Valor da carteira</p>
+                <p class="text-[20px] tracking-[-0.5px] text-hero-label max-[800px]:text-[18px]">Valor da carteira</p>
                 <HeroAmount :value="summary.market_value" />
-                <p class="text-[16px] font-[510]" :class="gain ? 'text-hero-gain' : 'text-hero-loss'">
+                <p class="text-[16px] font-[510] max-[1000px]:text-[14px]" :class="resultColor">
                     {{ money(formatSigned(summary.result, 'money')) }}
                     <span v-if="summary.result_pct">({{ formatSigned(summary.result_pct) }})</span>
-                    <span class="text-[14px] font-normal text-hero-muted">
+                    <span class="text-[14px] font-normal text-hero-muted max-[380px]:text-[12px]">
                         sobre {{ money(formatBRL(summary.total_cost)) }} investidos
                     </span>
                 </p>
@@ -87,8 +92,20 @@ const lastPriceOn = computed(() =>
             <div class="mb-[15px] flex flex-wrap items-baseline justify-between gap-3">
                 <h2 class="section-title mb-0">Minha carteira</h2>
                 <div class="flex gap-2">
-                    <a href="/portfolio/export.csv" class="btn btn-control" download>CSV</a>
-                    <a href="/portfolio/export.xlsx" class="btn btn-control" download>XLSX</a>
+                    <a
+                        href="/portfolio/export.csv"
+                        class="btn btn-control"
+                        aria-label="Exportar carteira em CSV"
+                        download
+                        >CSV</a
+                    >
+                    <a
+                        href="/portfolio/export.xlsx"
+                        class="btn btn-control"
+                        aria-label="Exportar carteira em XLSX"
+                        download
+                        >XLSX</a
+                    >
                 </div>
             </div>
 

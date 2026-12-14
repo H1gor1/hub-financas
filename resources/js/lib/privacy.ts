@@ -1,4 +1,4 @@
-// Modo privacidade (botão de olho): troca valores em dinheiro por "R$ •••••".
+// Modo privacidade (botão de olho): oculta montantes e quantidades.
 // Fica salvo no navegador para não reaparecer ao trocar de página ou recarregar.
 import { ref, watch } from 'vue';
 
@@ -10,7 +10,8 @@ watch(valuesHidden, (hidden) => {
     if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, hidden ? '1' : '0');
 });
 
-export const MASKED_MONEY = 'R$ •••••';
+export const MASKED_QUANTITY = '•••••';
+export const MASKED_MONEY = `R$ ${MASKED_QUANTITY}`;
 
 /** Aplica a máscara a um valor já formatado em reais. */
 export function money(formatted: string): string {

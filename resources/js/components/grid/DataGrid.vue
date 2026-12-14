@@ -55,7 +55,7 @@ const theme = themeQuartz.withParams({
     spacing: 7,
 });
 
-// O olho troca o texto das células de dinheiro; a grade precisa redesenhar.
+// O olho troca o texto das células de dinheiro e quantidade; a grade precisa redesenhar.
 const api = shallowRef<GridApi>();
 watch(valuesHidden, () => api.value?.refreshCells({ force: true }));
 

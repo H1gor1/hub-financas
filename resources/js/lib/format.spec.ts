@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
+import { parseDecimalBR, toColDef } from '@/components/grid/columns';
 
 import { formatBRL, formatDate, formatPct, formatQuantity, formatSigned } from './format';
 
@@ -40,11 +41,30 @@ describe('formatQuantity', () => {
 });
 
 describe('parseDecimalBR', () => {
-    it('aceita o jeito brasileiro de digitar números', async () => {
-        const { parseDecimalBR } = await import('@/components/grid/columns');
+    it('aceita o jeito brasileiro de digitar números', () => {
         expect(parseDecimalBR('1.234,56')).toBe('1234.56');
         expect(parseDecimalBR('R$ 10,5')).toBe('10.5');
         expect(parseDecimalBR('7')).toBe('7');
         expect(parseDecimalBR('')).toBeNull();
     });
+});
+
+describe('ordenação numérica da grade', () => {
+    it.each(['money', 'signedMoney', 'quantity', 'percent', 'signedPercent'] as const)(
+        'ordena %s pelo valor',
+        (type) => {
+            const compare = toColDef({ field: 'v', header: 'V', type }, false).comparator as (
+                a: string | null,
+                b: string | null,
+            ) => number;
+            expect(['1250', null, '-10', '200', '-100', null].sort(compare)).toEqual([
+                null,
+                null,
+                '-100',
+                '-10',
+                '200',
+                '1250',
+            ]);
+        },
+    );
 });

@@ -1,7 +1,7 @@
 import type { ColDef } from 'ag-grid-community';
 
 import { formatBRL, formatDate, formatPct, formatQuantity, formatSigned } from '@/lib/format';
-import { money, valuesHidden } from '@/lib/privacy';
+import { MASKED_QUANTITY, money, valuesHidden } from '@/lib/privacy';
 
 /** Como uma coluna se comporta na grade. `field` é o nome da coluna no backend. */
 export interface GridColumn {
@@ -43,16 +43,24 @@ export function toColDef(column: GridColumn, gridEditable: boolean): ColDef {
     };
 
     if (NUMERIC.includes(type)) {
+        def.comparator = (a, b) => {
+            if (a == null) return b == null ? 0 : -1;
+            if (b == null) return 1;
+            return Number(a) - Number(b);
+        };
         def.cellClass = 'num';
         def.headerClass = 'ag-right-aligned-header';
         def.valueParser = (p) => parseDecimalBR(p.newValue as string | number | null);
     }
 
+    // O editor exibe o valor original mesmo nas células mascaradas.
+    if (def.editable === true && ['money', 'signedMoney', 'quantity'].includes(type)) {
+        def.editable = () => !valuesHidden.value;
+    }
+
     switch (type) {
         case 'money':
             def.valueFormatter = (p) => (p.value == null ? '' : money(formatBRL(String(p.value))));
-            // Com o olho fechado, editar revelaria o número: bloqueia até mostrar de novo.
-            if (def.editable === true) def.editable = () => !valuesHidden.value;
             break;
         case 'signedMoney':
             def.valueFormatter = (p) => (p.value == null ? '' : money(formatSigned(String(p.value), 'money')));
@@ -66,7 +74,10 @@ export function toColDef(column: GridColumn, gridEditable: boolean): ColDef {
             def.valueFormatter = (p) => (p.value == null ? '' : formatPct(String(p.value)));
             break;
         case 'quantity':
-            def.valueFormatter = (p) => (p.value == null ? '' : formatQuantity(String(p.value)));
+            def.valueFormatter = (p) => {
+                if (p.value == null) return '';
+                return valuesHidden.value ? MASKED_QUANTITY : formatQuantity(String(p.value));
+            };
             break;
         case 'date':
             def.valueFormatter = (p) => formatDate(p.value);

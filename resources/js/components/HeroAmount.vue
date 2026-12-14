@@ -16,7 +16,9 @@ const parts = computed(() => {
 </script>
 
 <template>
-    <p class="my-4 text-[clamp(40px,4.84vw,69px)] leading-[1.1] font-[520] tracking-[-0.06em] whitespace-nowrap">
+    <p
+        class="my-4 text-[clamp(40px,4.84vw,69px)] leading-[1.1] font-[520] tracking-[-0.06em] whitespace-nowrap max-[800px]:text-[clamp(32px,10vw,55px)]"
+    >
         {{ parts.whole }}<span class="text-hero-cents">{{ parts.cents }}</span>
     </p>
 </template>
