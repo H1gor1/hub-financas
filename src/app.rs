@@ -21,6 +21,7 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
+            middleware.trust_proxies(["*"]);
             middleware.prepend(require_trusted_proxy);
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));

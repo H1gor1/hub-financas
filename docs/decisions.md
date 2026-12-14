@@ -54,7 +54,7 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | Handlers em `src/http/handlers/` (não `controllers/`, como dizia o plano). | É a convenção do framework; o plano foi escrito antes do spike. |
 | 14/12/2026 | Exclusão lógica feita à mão (`deleted_at` + filtro `deleted_at.is_null()`). | O Laravel for Rust 0.3.0 não tem `SoftDeletes`. |
 | 14/12/2026 | Edição pela grade = `PATCH` só com o campo alterado (`Sometimes<T>`); o handler acrescenta o campo a `locked_fields` e marca `manually_edited` (`actions::manual_edit::lock`). | Uma regra só para "manual vence a importação". |
-| 14/12/2026 | Ator da auditoria vem de `http::actor::Actor` (extensão da requisição posta pelo middleware do Authelia na Task 10); sem ele, `local`. | Dev e testes funcionam sem proxy; em produção o middleware recusa quem não vier do Authelia. |
+| 14/12/2026 | Ator da auditoria vem de `http::actor::Actor`, preenchido pelo middleware do Authelia da Task 10. | As rotas protegidas exigem os cabeçalhos do proxy também em desenvolvimento e nos testes. |
 | 14/12/2026 | Testes de frontend com o Vitest embutido no `vite-plus` (`npm test` → `vp test run`, import de `vite-plus/test`). | Instalar outro `vitest` conflita com a versão do `vite-plus`. |
 | 14/12/2026 | AG Grid Community 37 com `themeQuartz.withParams` ligado às variáveis CSS do app. | Segue claro/escuro sem JS e não fica com a cara padrão. |
 
@@ -137,6 +137,9 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | O storage compartilhado entre os três processos do app usa `:z`; montagens exclusivas usam `:Z`. | Um rótulo SELinux privado no volume compartilhado impediria o acesso pelos outros serviços. |
 | O Authelia compartilhado é reutilizado. O Quadlet opcional segue o prefixo `patrimonio-` e escuta no loopback da rede do host. O Caddy recebe o segredo por `EnvironmentFile`. | O app tem a única porta publicada pelos Quadlets e o Caddy mantém a integração com o portal compartilhado. |
 | Backup lógico em arquivo privado, com cópia criptografada fora da VM e restauração em banco separado. | Usa o disco existente e permite recuperação sem provisionar armazenamento adicional. |
+| O Laravel confia no proxy que abriu a conexão com `trust_proxies(["*"])`. | A publicação em loopback atrás de um único Caddy mantém a porta interna e leva em conta o gateway variável do Podman. O app recebe o IP do cliente e o esquema HTTPS encaminhados pelo Caddy. |
+| O agendador fica preparado para a próxima fase, com a lista de tarefas vazia. | O comando demonstrativo do starter foi removido junto com seu agendamento. |
+| O desenvolvimento usa credenciais locais e os mesmos dois cabeçalhos obrigatórios de produção. O exemplo de ambiente omite as integrações externas sem uso do starter. | A documentação local segue a autenticação da Task 10 e apresenta as variáveis relevantes para rodar o projeto. |
 
 ## Pedidos do usuário em 14/12/2026 (18:45)
 

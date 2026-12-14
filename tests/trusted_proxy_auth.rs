@@ -62,19 +62,38 @@ async fn up_is_public(app: Application) {
     app.get("/up").await.assert_ok();
 }
 
-fn with_actor_route() -> Application {
+fn with_proxy_routes() -> Application {
     app::testing::configure()
         .with_routing(|routing, _| {
             routing.web(|route| {
                 route.get("/actor", async |request: Request| Actor::from_request(&request).0);
+                route.get("/proxy-info", async |request: Request| {
+                    format!("{} {}", request.ip(), request.url())
+                });
             });
         })
         .create()
 }
 
-#[laravel::test(app = with_actor_route)]
+#[laravel::test(app = with_proxy_routes)]
 async fn valid_headers_pass_and_set_actor(app: Application) {
     let response = via_proxy(app.get("/actor")).await;
     response.assert_ok();
     assert_eq!(response.text(), ALLOWED_USER);
+}
+
+#[laravel::test(app = with_proxy_routes)]
+async fn authenticated_caddy_request_keeps_client_ip_and_https(app: Application) {
+    let response = via_proxy(app.get("/proxy-info"))
+        .with_ip([10, 89, 0, 1])
+        .header("X-Forwarded-For", "203.0.113.7")
+        .header("X-Forwarded-Host", "patrimonio.example.test")
+        .header("X-Forwarded-Proto", "https")
+        .await;
+
+    response.assert_ok();
+    assert_eq!(
+        response.text(),
+        "203.0.113.7 https://patrimonio.example.test/proxy-info"
+    );
 }

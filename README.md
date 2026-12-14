@@ -2,6 +2,28 @@
 
 Aplicativo pessoal para importar planilhas da B3, registrar lançamentos e acompanhar a carteira. Usa Laravel for Rust 0.3.0, PostgreSQL, Redis e Vue 3 com Inertia e Vite Plus.
 
+## Desenvolvimento local
+
+Com o PostgreSQL e o Redis de desenvolvimento disponíveis, copie `.env.example` para `.env` na primeira configuração e ajuste `DATABASE_URL` e `REDIS_URL` se usar outras portas. Defina `AUTH_PROXY_SECRET` com um segredo exclusivo da máquina, gerado com `openssl rand -hex 32`, e `AUTH_ALLOWED_USER` com um login local, como `dev`.
+
+```sh
+npm ci
+cargo run -- key:generate
+cargo run -- migrate
+npm run dev
+```
+
+Configure uma extensão de cabeçalhos no navegador com os valores de `AUTH_PROXY_SECRET` e `AUTH_ALLOWED_USER` do seu `.env`. Aplique a regra de envio de `X-Proxy-Secret` e `Remote-User` somente à origem `http://localhost:8090`, depois abra essa URL.
+
+Para consultar a carteira no terminal, defina as duas variáveis na sessão com os mesmos valores locais e use o comando abaixo. O middleware exige os dois cabeçalhos também em desenvolvimento. `/up` é público para verificações de saúde.
+
+```sh
+curl --fail --silent --show-error \
+    -H "X-Proxy-Secret: ${AUTH_PROXY_SECRET}" \
+    -H "Remote-User: ${AUTH_ALLOWED_USER}" \
+    http://localhost:8090/portfolio
+```
+
 ## Deploy no Oracle Cloud Always Free
 
 ### 1. VM, rede e Podman rootless
