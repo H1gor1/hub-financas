@@ -10,8 +10,11 @@ pub enum Cell {
 }
 pub use Cell::{Num, Text};
 
-/// Monta um .xlsx com uma aba por item de `sheets`: (nome, cabeçalho, linhas).
-pub fn xlsx(sheets: &[(&str, &[&str], Vec<Vec<Cell>>)]) -> Vec<u8> {
+/// Uma aba de teste: (nome, cabeçalho, linhas).
+pub type SheetSpec<'a> = (&'a str, &'a [&'a str], Vec<Vec<Cell>>);
+
+/// Monta um .xlsx com uma aba por item de `sheets`.
+pub fn xlsx(sheets: &[SheetSpec]) -> Vec<u8> {
     let mut wb = Workbook::new();
     for (name, header, rows) in sheets {
         let ws = wb.add_worksheet();
@@ -33,10 +36,34 @@ pub fn xlsx(sheets: &[(&str, &[&str], Vec<Vec<Cell>>)]) -> Vec<u8> {
 }
 
 pub const MOVEMENT_HEADER: &[&str] = &[
-    "Entrada/Saída", "Data", "Movimentação", "Produto", "Instituição", "Quantidade", "Preço unitário", "Valor da Operação",
+    "Entrada/Saída",
+    "Data",
+    "Movimentação",
+    "Produto",
+    "Instituição",
+    "Quantidade",
+    "Preço unitário",
+    "Valor da Operação",
 ];
 
 /// Linha da Movimentação no formato da B3 (dados fictícios).
-pub fn movement(dir: &'static str, date: &'static str, kind: &'static str, product: &'static str, qty: Cell, price: Cell, value: Cell) -> Vec<Cell> {
-    vec![Text(dir), Text(date), Text(kind), Text(product), Text("CORRETORA FICTICIA S.A."), qty, price, value]
+pub fn movement(
+    dir: &'static str,
+    date: &'static str,
+    kind: &'static str,
+    product: &'static str,
+    qty: Cell,
+    price: Cell,
+    value: Cell,
+) -> Vec<Cell> {
+    vec![
+        Text(dir),
+        Text(date),
+        Text(kind),
+        Text(product),
+        Text("CORRETORA FICTICIA S.A."),
+        qty,
+        price,
+        value,
+    ]
 }

@@ -14,10 +14,17 @@ pub fn decimal_br(s: &str) -> Result<Option<Decimal>, RowError> {
     if cleaned.is_empty() || cleaned == "-" {
         return Ok(None);
     }
-    let canonical = if cleaned.contains(',') { cleaned.replace('.', "").replace(',', ".") } else { cleaned };
+    let canonical = if cleaned.contains(',') {
+        cleaned.replace('.', "").replace(',', ".")
+    } else {
+        cleaned
+    };
     Decimal::from_str(&canonical)
         .map(|d| Some(d.normalize()))
-        .map_err(|_| RowError::InvalidNumber { column: String::new(), value: s.to_string() })
+        .map_err(|_| RowError::InvalidNumber {
+            column: String::new(),
+            value: s.to_string(),
+        })
 }
 
 /// "dd/mm/aaaa" → data.
@@ -28,5 +35,9 @@ pub fn date_br(s: &str) -> Result<NaiveDate, RowError> {
 /// Remove acentos, caixa e espaços repetidos: "Bonificação  em Ativos" → "bonificacao em ativos".
 pub fn fold(s: &str) -> String {
     let no_accents: String = s.nfd().filter(|c| !is_combining_mark(*c)).collect();
-    no_accents.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+    no_accents
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }

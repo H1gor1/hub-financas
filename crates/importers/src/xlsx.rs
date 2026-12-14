@@ -47,7 +47,10 @@ impl Cell {
             Cell::Number(n) => format!("{n}"), // menor representação exata do f64 do Excel
             other => other.display(),
         };
-        decimal_br(&text).map_err(|_| RowError::InvalidNumber { column: column.into(), value: text })
+        decimal_br(&text).map_err(|_| RowError::InvalidNumber {
+            column: column.into(),
+            value: text,
+        })
     }
 
     pub fn date(&self) -> Result<NaiveDate, RowError> {
@@ -70,7 +73,10 @@ pub(crate) struct Sheet {
 impl Sheet {
     /// Índice de uma coluna pelo nome, ignorando acento/caixa e a ordem das colunas.
     pub fn column(&self, name: &str) -> Result<usize, ImportError> {
-        self.columns.get(&fold(name)).copied().ok_or_else(|| ImportError::MissingColumn(name.to_string()))
+        self.columns
+            .get(&fold(name))
+            .copied()
+            .ok_or_else(|| ImportError::MissingColumn(name.to_string()))
     }
 
     pub fn has_column(&self, name: &str) -> bool {
@@ -87,18 +93,43 @@ pub(crate) fn read_sheets(bytes: &[u8]) -> Result<Vec<Sheet>, ImportError> {
     }
     let mut sheets = Vec::new();
     for name in names {
-        let range = wb.worksheet_range(&name).map_err(|e| ImportError::Unreadable(e.to_string()))?;
+        let range = wb
+            .worksheet_range(&name)
+            .map_err(|e| ImportError::Unreadable(e.to_string()))?;
         let first_row = range.start().map(|(r, _)| r as usize).unwrap_or(0);
-        let mut rows = range.rows().enumerate().map(|(i, r)| (first_row + i + 1, r.iter().map(Cell::from_data).collect::<Vec<_>>()));
+        let mut rows = range
+            .rows()
+            .enumerate()
+            .map(|(i, r)| (first_row + i + 1, r.iter().map(Cell::from_data).collect::<Vec<_>>()));
 
-        let Some((_, header_cells)) = rows.by_ref().find(|(_, cells)| cells.iter().any(|c| !matches!(c, Cell::Empty))) else {
-            sheets.push(Sheet { name, columns: HashMap::new(), header: vec![], rows: vec![] });
+        let Some((_, header_cells)) = rows
+            .by_ref()
+            .find(|(_, cells)| cells.iter().any(|c| !matches!(c, Cell::Empty)))
+        else {
+            sheets.push(Sheet {
+                name,
+                columns: HashMap::new(),
+                header: vec![],
+                rows: vec![],
+            });
             continue;
         };
         let header: Vec<String> = header_cells.iter().map(Cell::display).collect();
-        let columns = header.iter().enumerate().filter(|(_, h)| !h.is_empty()).map(|(i, h)| (fold(h), i)).collect();
-        let rows = rows.filter(|(_, cells)| cells.iter().any(|c| !matches!(c, Cell::Empty))).collect();
-        sheets.push(Sheet { name, columns, header, rows });
+        let columns = header
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| !h.is_empty())
+            .map(|(i, h)| (fold(h), i))
+            .collect();
+        let rows = rows
+            .filter(|(_, cells)| cells.iter().any(|c| !matches!(c, Cell::Empty)))
+            .collect();
+        sheets.push(Sheet {
+            name,
+            columns,
+            header,
+            rows,
+        });
     }
     Ok(sheets)
 }

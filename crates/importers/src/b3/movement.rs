@@ -42,18 +42,39 @@ const AMOUNT: &str = "Valor da Operação";
 
 pub fn parse_movements(bytes: &[u8]) -> Result<Vec<ParsedRow<MovementRow>>, ImportError> {
     let sheets = read_sheets(bytes)?;
-    let sheet = sheets.into_iter().find(|s| s.has_column(KIND)).ok_or_else(|| ImportError::MissingColumn(KIND.into()))?;
+    let sheet = sheets
+        .into_iter()
+        .find(|s| s.has_column(KIND))
+        .ok_or_else(|| ImportError::MissingColumn(KIND.into()))?;
     let col = |name| sheet.column(name);
-    let (dir, date, kind, product, qty, price, amount) =
-        (col(DIRECTION)?, col(DATE)?, col(KIND)?, col(PRODUCT)?, col(QTY)?, col(PRICE)?, col(AMOUNT)?);
+    let (dir, date, kind, product, qty, price, amount) = (
+        col(DIRECTION)?,
+        col(DATE)?,
+        col(KIND)?,
+        col(PRODUCT)?,
+        col(QTY)?,
+        col(PRICE)?,
+        col(AMOUNT)?,
+    );
 
     let mut occurrences = Occurrences::default();
     let parsed = sheet.rows.iter().map(|(line, cells)| {
         let c = |idx| cell(cells, idx);
-        let key = [c(date).display(), fold(&c(kind).display()), fold(&c(product).display()), fold(&c(dir).display())];
+        let key = [
+            c(date).display(),
+            fold(&c(kind).display()),
+            fold(&c(product).display()),
+            fold(&c(dir).display()),
+        ];
         let values = [hash_value(c(qty)), hash_value(c(price)), hash_value(c(amount))];
         let (key_hash, content_hash) = occurrences.hashes(&key, &values);
-        let raw = sheet.header.iter().enumerate().filter(|(_, h)| !h.is_empty()).map(|(i, h)| (h.clone(), c(i).display())).collect();
+        let raw = sheet
+            .header
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| !h.is_empty())
+            .map(|(i, h)| (h.clone(), c(i).display()))
+            .collect();
 
         let result = (|| {
             let product_text = c(product).display();
@@ -70,7 +91,13 @@ pub fn parse_movements(bytes: &[u8]) -> Result<Vec<ParsedRow<MovementRow>>, Impo
                 amount: c(amount).decimal(AMOUNT)?,
             })
         })();
-        ParsedRow { line: *line, key_hash, content_hash, raw, result }
+        ParsedRow {
+            line: *line,
+            key_hash,
+            content_hash,
+            raw,
+            result,
+        }
     });
     Ok(parsed.collect())
 }

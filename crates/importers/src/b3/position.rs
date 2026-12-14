@@ -54,7 +54,11 @@ const CLOSE: &str = "Preço de Fechamento";
 const VALUE: &str = "Valor Atualizado";
 
 pub fn parse_positions(bytes: &[u8]) -> Result<PositionFile, ImportError> {
-    let mut file = PositionFile { rows: vec![], skipped_totals: 0, ignored_sheets: vec![] };
+    let mut file = PositionFile {
+        rows: vec![],
+        skipped_totals: 0,
+        ignored_sheets: vec![],
+    };
     let mut occurrences = Occurrences::default();
 
     for sheet in read_sheets(bytes)? {
@@ -66,8 +70,18 @@ pub fn parse_positions(bytes: &[u8]) -> Result<PositionFile, ImportError> {
     Ok(file)
 }
 
-fn parse_sheet(sheet: &Sheet, kind: PositionSheet, occ: &mut Occurrences, file: &mut PositionFile) -> Result<(), ImportError> {
-    let (code, qty, close, value) = (sheet.column(CODE)?, sheet.column(QTY)?, sheet.column(CLOSE)?, sheet.column(VALUE)?);
+fn parse_sheet(
+    sheet: &Sheet,
+    kind: PositionSheet,
+    occ: &mut Occurrences,
+    file: &mut PositionFile,
+) -> Result<(), ImportError> {
+    let (code, qty, close, value) = (
+        sheet.column(CODE)?,
+        sheet.column(QTY)?,
+        sheet.column(CLOSE)?,
+        sheet.column(VALUE)?,
+    );
 
     for (line, cells) in &sheet.rows {
         let c = |idx| cell(cells, idx);
@@ -79,7 +93,13 @@ fn parse_sheet(sheet: &Sheet, kind: PositionSheet, occ: &mut Occurrences, file: 
         let key = [fold(&sheet.name), code_text.to_uppercase()];
         let values = [c(qty).display(), c(close).display(), c(value).display()];
         let (key_hash, content_hash) = occ.hashes(&key, &values);
-        let raw = sheet.header.iter().enumerate().filter(|(_, h)| !h.is_empty()).map(|(i, h)| (h.clone(), c(i).display())).collect();
+        let raw = sheet
+            .header
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| !h.is_empty())
+            .map(|(i, h)| (h.clone(), c(i).display()))
+            .collect();
 
         let result = (|| {
             Ok(PositionRow {
@@ -90,7 +110,13 @@ fn parse_sheet(sheet: &Sheet, kind: PositionSheet, occ: &mut Occurrences, file: 
                 market_value: c(value).decimal(VALUE)?,
             })
         })();
-        file.rows.push(ParsedRow { line: *line, key_hash, content_hash, raw, result });
+        file.rows.push(ParsedRow {
+            line: *line,
+            key_hash,
+            content_hash,
+            raw,
+            result,
+        });
     }
     Ok(())
 }

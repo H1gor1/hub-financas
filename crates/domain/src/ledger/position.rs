@@ -25,7 +25,11 @@ impl Position {
     }
 
     pub fn avg_price(&self) -> Decimal {
-        if self.qty.is_zero() { Decimal::ZERO } else { self.total_cost / self.qty }
+        if self.qty.is_zero() {
+            Decimal::ZERO
+        } else {
+            self.total_cost / self.qty
+        }
     }
 }
 
@@ -36,36 +40,77 @@ pub fn apply(pos: &Position, ev: &LedgerEvent) -> Result<(Position, Option<Reali
         LedgerEvent::Buy { qty, unit_price, fees } => {
             positive(qty, "quantidade")?;
             positive(unit_price, "preço")?;
-            let next = Position { qty: pos.qty + qty, total_cost: pos.total_cost + qty * unit_price + fees };
+            let next = Position {
+                qty: pos.qty + qty,
+                total_cost: pos.total_cost + qty * unit_price + fees,
+            };
             Ok((next, None))
         }
         LedgerEvent::Sell { qty, unit_price, fees } => {
             positive(qty, "quantidade")?;
             positive(unit_price, "preço")?;
             if qty > pos.qty {
-                return Err(LedgerError::SellExceedsPosition { held: pos.qty, sold: qty });
+                return Err(LedgerError::SellExceedsPosition {
+                    held: pos.qty,
+                    sold: qty,
+                });
             }
             let remaining = pos.qty - qty;
             // Vendeu tudo: zera o custo exatamente (evita resíduo de divisão).
-            let cost = if remaining.is_zero() { pos.total_cost } else { qty * pos.avg_price() };
+            let cost = if remaining.is_zero() {
+                pos.total_cost
+            } else {
+                qty * pos.avg_price()
+            };
             let net_proceeds = qty * unit_price - fees;
-            let gain = RealizedGain { qty, net_proceeds, cost, result: net_proceeds - cost };
-            Ok((Position { qty: remaining, total_cost: pos.total_cost - cost }, Some(gain)))
+            let gain = RealizedGain {
+                qty,
+                net_proceeds,
+                cost,
+                result: net_proceeds - cost,
+            };
+            Ok((
+                Position {
+                    qty: remaining,
+                    total_cost: pos.total_cost - cost,
+                },
+                Some(gain),
+            ))
         }
         LedgerEvent::Split { factor } | LedgerEvent::ReverseSplit { factor } => {
             positive(factor, "fator")?;
-            Ok((Position { qty: pos.qty * factor, total_cost: pos.total_cost }, None))
+            Ok((
+                Position {
+                    qty: pos.qty * factor,
+                    total_cost: pos.total_cost,
+                },
+                None,
+            ))
         }
         LedgerEvent::Bonus { qty, unit_cost } => {
             positive(qty, "quantidade")?;
-            Ok((Position { qty: pos.qty + qty, total_cost: pos.total_cost + qty * unit_cost }, None))
+            Ok((
+                Position {
+                    qty: pos.qty + qty,
+                    total_cost: pos.total_cost + qty * unit_cost,
+                },
+                None,
+            ))
         }
-        LedgerEvent::SetPosition { qty, avg_price } => {
-            Ok((Position { qty, total_cost: qty * avg_price }, None))
-        }
+        LedgerEvent::SetPosition { qty, avg_price } => Ok((
+            Position {
+                qty,
+                total_cost: qty * avg_price,
+            },
+            None,
+        )),
     }
 }
 
 fn positive(value: Decimal, field: &'static str) -> Result<(), LedgerError> {
-    if value > Decimal::ZERO { Ok(()) } else { Err(LedgerError::NonPositive(field)) }
+    if value > Decimal::ZERO {
+        Ok(())
+    } else {
+        Err(LedgerError::NonPositive(field))
+    }
 }
