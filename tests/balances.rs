@@ -102,3 +102,43 @@ async fn new_account() -> Account {
     .await
     .unwrap()
 }
+
+#[laravel::test]
+async fn cash_requires_an_amount_on_create_and_cannot_clear_it_on_edit(app: Application) {
+    let account = new_account().await;
+    for kind in ["initial_balance", "contribution", "withdrawal", "balance_adjustment"] {
+        via_proxy(app.post("/transactions"))
+            .json(json!({
+                "account_id": account.id, "kind":kind, "trade_date":"2026-12-14"
+            }))
+            .await
+            .assert_invalid(&["gross_amount"]);
+    }
+    post_balance(&app, account.id, "deposit", "100").await;
+    let entry = cash_entries(account.id).await.remove(0);
+    via_proxy(app.patch(format!("/transactions/{}", entry.id)))
+        .json(json!({"gross_amount":null}))
+        .await
+        .assert_invalid(&["gross_amount"]);
+    via_proxy(app.patch(format!("/transactions/{}", entry.id)))
+        .json(json!({"notes":"Entrada"}))
+        .await
+        .assert_redirect();
+    assert_eq!(balance(account.id).await, "100");
+}
+
+#[laravel::test]
+async fn legacy_null_amount_does_not_break_accounts_or_adjustments(app: Application) {
+    let account = new_account().await;
+    create!(Transaction {
+        account_id: account.id,
+        kind: TransactionKind::Withdrawal,
+        trade_date: laravel::time::civil::date(2026, 12, 1),
+    })
+    .await
+    .unwrap();
+    assert_eq!(balance(account.id).await, "0");
+    via_proxy(app.get("/accounts")).await.assert_ok();
+    post_balance(&app, account.id, "set_balance", "70").await;
+    assert_eq!(balance(account.id).await, "70");
+}

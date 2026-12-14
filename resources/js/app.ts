@@ -3,8 +3,8 @@ import { createInertiaApp, router } from '@inertiajs/vue3';
 
 import { followSystemTheme } from './lib/theme';
 
-// O plugin `@inertiajs/vite` injeta o resolver de páginas: `inertia::render("Home", ...)`
-// no Rust abre `resources/js/pages/Home.vue` (como o `Inertia::render` do Laravel PHP).
+// O plugin `@inertiajs/vite` injeta o resolver de páginas: `inertia::render("Portfolio/Index", ...)`
+// no Rust abre `resources/js/pages/Portfolio/Index.vue` (como o `Inertia::render` do Laravel PHP).
 void createInertiaApp({
     progress: {
         color: '#696BFF',

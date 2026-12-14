@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::candidate::Candidate;
 use super::classify::{Decision, classify};
-use crate::models::{ImportBatch, ImportKind, ImportRow, ImportStatus, Transaction};
+use crate::models::{ImportBatch, ImportKind, ImportRow, ImportStatus};
 
 /// Arquivo enviado pelo usuário, já lido em memória.
 pub struct Upload<'a> {
@@ -28,13 +28,14 @@ pub async fn movements(upload: Upload<'_>, account_id: i64) -> laravel::Result<R
 
     db::transaction(async |_tx| {
         let batch = new_batch(&upload, ImportKind::B3Movement, Some(account_id), json!({})).await?;
-        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut counts: BTreeMap<_, usize> = BTreeMap::new();
 
         for row in rows {
+            let key_hash = sha256(format!("{account_id}:{}", row.key_hash).as_bytes());
             let (decision, parsed) = match &row.result {
                 Ok(movement) => {
                     let candidate = Candidate::from_movement(movement);
-                    let existing = find_by_key(&row.key_hash).await?;
+                    let existing = super::find_by_key(&key_hash).await?;
                     (
                         classify(&candidate, &row.content_hash, existing.as_ref()),
                         Some(json!(candidate)),
@@ -42,12 +43,13 @@ pub async fn movements(upload: Upload<'_>, account_id: i64) -> laravel::Result<R
                 }
                 Err(error) => (Decision::Error(describe(error)), None),
             };
-            *counts.entry(action_name(&decision)).or_default() += 1;
+            let decision = super::check_pending_review(&key_hash, decision).await?;
+            *counts.entry(decision.action()).or_default() += 1;
 
             create!(ImportRow {
                 import_batch_id: batch.id,
                 line: row.line as i32,
-                key_hash: row.key_hash.clone(),
+                key_hash,
                 content_hash: row.content_hash.clone(),
                 raw: json!(row.raw),
                 parsed,
@@ -59,7 +61,7 @@ pub async fn movements(upload: Upload<'_>, account_id: i64) -> laravel::Result<R
 
         let mut batch = batch;
         laravel::model::update!(batch {
-            summary: json!({ "counts": counts, "already_confirmed": already_confirmed(&upload).await? })
+            summary: json!({ "counts": counts, "already_confirmed": already_confirmed(&upload, Some(account_id)).await? })
         })
         .await?;
         Ok(Ok(batch))
@@ -77,7 +79,7 @@ pub async fn positions(upload: Upload<'_>) -> laravel::Result<Result<ImportBatch
         let summary = json!({
             "skipped_totals": file.skipped_totals,
             "ignored_sheets": file.ignored_sheets,
-            "already_confirmed": already_confirmed(&upload).await?,
+            "already_confirmed": already_confirmed(&upload, None).await?,
         });
         let batch = new_batch(&upload, ImportKind::B3Position, None, summary).await?;
 
@@ -132,32 +134,17 @@ async fn new_batch(
     .await
 }
 
-/// Inclui lançamentos excluídos: o que o usuário apagou à mão não é recriado.
-async fn find_by_key(key_hash: &str) -> laravel::Result<Option<Transaction>> {
-    Transaction::query()
-        .filter(Transaction::import_key_hash.eq(key_hash))
-        .order_by(Transaction::deleted_at.desc())
-        .first()
-        .await
-}
-
-/// Mesmo arquivo já confirmado antes: só um aviso na prévia (as linhas viram duplicadas de qualquer forma).
-async fn already_confirmed(upload: &Upload<'_>) -> laravel::Result<bool> {
-    ImportBatch::query()
-        .filter(ImportBatch::file_sha256.eq(sha256(upload.bytes)) & ImportBatch::status.eq(ImportStatus::Confirmed))
-        .exists()
-        .await
+async fn already_confirmed(upload: &Upload<'_>, account_id: Option<i64>) -> laravel::Result<bool> {
+    let query = ImportBatch::query()
+        .filter(ImportBatch::file_sha256.eq(sha256(upload.bytes)) & ImportBatch::status.eq(ImportStatus::Confirmed));
+    match account_id {
+        Some(id) => query.filter(ImportBatch::account_id.eq(id)).exists().await,
+        None => query.filter(ImportBatch::account_id.is_null()).exists().await,
+    }
 }
 
 fn sha256(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
-}
-
-fn action_name(decision: &Decision) -> String {
-    serde_json::to_value(decision.action())
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_string))
-        .unwrap_or_default()
 }
 
 fn sheet_name(sheet: &PositionSheet) -> &'static str {

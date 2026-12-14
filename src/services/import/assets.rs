@@ -1,17 +1,20 @@
 //! Acha o ativo pelo código de negociação; se não existir, cadastra com a classe mais provável.
 
 use laravel::db;
-use laravel::model::create;
+use laravel::model::{create, update};
 
 use crate::models::{Asset, AssetClass, Origin, PriceSource};
 
 pub async fn find_or_create(ticker: &str) -> laravel::Result<Asset> {
     let ticker = ticker.trim().to_uppercase();
-    if let Some(asset) = Asset::query()
+    if let Some(mut asset) = Asset::query()
         .filter(db::raw!("upper(symbol) = {ticker}"))
         .first()
         .await?
     {
+        if asset.deleted_at.is_some() {
+            update!(asset { deleted_at: None }).await?;
+        }
         return Ok(asset);
     }
 

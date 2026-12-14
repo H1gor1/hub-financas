@@ -158,3 +158,32 @@ async fn assert_position(asset_id: i64, qty: &str, total_cost: &str, avg_price: 
     assert_eq!(value(&position.total_cost), expected(total_cost));
     assert_eq!(value(&position.avg_price), expected(avg_price));
 }
+
+#[laravel::test]
+async fn negative_quantities_prices_and_fees_are_invalid_on_create_and_edit(app: Application) {
+    let (account, asset) = account_and_asset("A").await;
+    post_buy(&app, account.id, asset.id, "2026-01-05", "10", "10", "0").await;
+    let entry = first_transaction(asset.id).await;
+    for (kind, field) in [
+        ("initial_balance", "quantity"),
+        ("position_adjustment", "unit_price"),
+        ("bonus", "unit_price"),
+        ("buy", "fees"),
+        ("sell", "fees"),
+    ] {
+        let mut form = json!({
+            "account_id":account.id, "asset_id":asset.id, "kind":kind, "trade_date":"2026-01-06",
+            "quantity":"1", "unit_price":"10", "fees":"0"
+        });
+        form[field] = json!("-0.01");
+        via_proxy(app.post("/transactions"))
+            .json(form)
+            .await
+            .assert_invalid(&[field]);
+        via_proxy(app.patch(format!("/transactions/{}", entry.id)))
+            .json(json!({(field):"-0.01"}))
+            .await
+            .assert_invalid(&[field]);
+    }
+    assert_position(asset.id, "10", "100", "10").await;
+}

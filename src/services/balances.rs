@@ -22,7 +22,7 @@ pub enum Movement {
     Withdraw(Decimal),
 }
 
-const CASH_KINDS: [TransactionKind; 4] = [
+pub(crate) const CASH_KINDS: [TransactionKind; 4] = [
     TransactionKind::InitialBalance,
     TransactionKind::Contribution,
     TransactionKind::Withdrawal,
@@ -37,7 +37,7 @@ pub async fn balance(account_id: i64) -> laravel::Result<Decimal> {
 pub async fn all() -> laravel::Result<BTreeMap<i64, Decimal>> {
     // Mesmos tipos de CASH_KINDS; só a saída entra negativa.
     let rows = db::query!(
-        "SELECT account_id, SUM(CASE kind WHEN 'withdrawal' THEN -gross_amount ELSE gross_amount END) AS balance \
+        "SELECT account_id, COALESCE(SUM(CASE kind WHEN 'withdrawal' THEN -gross_amount ELSE gross_amount END), 0) AS balance \
          FROM transactions \
          WHERE asset_id IS NULL AND deleted_at IS NULL \
            AND kind IN ('initial_balance', 'contribution', 'withdrawal', 'balance_adjustment') \
