@@ -44,3 +44,10 @@ export function formatDate(iso: string | null | undefined): string {
     const [year, month, day] = iso.slice(0, 10).split('-');
     return `${day}/${month}/${year}`;
 }
+
+const quantity = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 10 });
+
+/** Quantidade sem zeros à direita: "50.0000000000" → "50"; "1234.5" → "1.234,5". */
+export function formatQuantity(value: Decimal): string {
+    return tidy(quantity.format(value as unknown as number));
+}

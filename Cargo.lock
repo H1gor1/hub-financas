@@ -2745,8 +2745,10 @@ dependencies = [
 name = "patrimonio"
 version = "0.1.0"
 dependencies = [
+ "domain",
  "laravel-rust",
  "mimalloc",
+ "rust_decimal",
  "serde",
  "serde_json",
  "thiserror",

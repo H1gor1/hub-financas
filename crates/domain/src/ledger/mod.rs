@@ -6,12 +6,14 @@
 //! - desdobramento/grupamento mudam quantidade e preço médio, mas não o custo total;
 //! - bonificação entra com o custo atribuído pela empresa.
 //!
-//! O preço médio é por ativo no CPF: o app soma os eventos de todas as contas antes de chamar `apply`.
+//! O preço médio é por ativo no CPF: `Book` soma os eventos de todas as contas e guarda a quantidade de cada uma.
 
+mod book;
 mod event;
 mod position;
 mod realized;
 
+pub use book::Book;
 pub use event::LedgerEvent;
 pub use position::{LedgerError, Position, apply};
 pub use realized::RealizedGain;

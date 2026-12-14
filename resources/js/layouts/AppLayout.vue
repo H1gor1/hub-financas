@@ -6,6 +6,7 @@ defineProps<{ title: string }>();
 const links = [
     { href: '/accounts', label: 'Contas' },
     { href: '/assets', label: 'Ativos' },
+    { href: '/transactions', label: 'Lançamentos' },
 ];
 </script>
 

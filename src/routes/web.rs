@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{accounts, assets, home, institutions};
+use crate::http::handlers::{accounts, assets, home, institutions, transactions};
 
 pub fn routes(route: &mut Router) {
     route.get("/", home::show);
@@ -18,6 +18,11 @@ pub fn routes(route: &mut Router) {
     route.post("/assets", assets::store);
     route.patch("/assets/{asset}", assets::update);
     route.delete("/assets/{asset}", assets::destroy);
+
+    route.get("/transactions", transactions::index);
+    route.post("/transactions", transactions::store);
+    route.patch("/transactions/{transaction}", transactions::update);
+    route.delete("/transactions/{transaction}", transactions::destroy);
 
     route.fallback(async || laravel::abort(404));
 }

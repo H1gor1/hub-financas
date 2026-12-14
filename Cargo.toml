@@ -35,6 +35,9 @@ thiserror = { workspace = true }
 tokio = { version = "1", features = ["fs", "io-util", "macros"] }
 tracing = "0.1"
 
+domain = { path = "crates/domain" }
+rust_decimal = { workspace = true }
+
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]
 debug = "line-tables-only"

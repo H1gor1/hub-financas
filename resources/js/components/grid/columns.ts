@@ -1,6 +1,6 @@
 import type { ColDef } from 'ag-grid-community';
 
-import { formatBRL, formatDate, formatPct } from '@/lib/format';
+import { formatBRL, formatDate, formatPct, formatQuantity } from '@/lib/format';
 
 /** Como uma coluna se comporta na grade. `field` é o nome da coluna no backend. */
 export interface GridColumn {
@@ -38,6 +38,7 @@ export function toColDef(column: GridColumn, gridEditable: boolean): ColDef {
     if (NUMERIC.includes(type)) {
         def.cellClass = 'num';
         def.headerClass = 'ag-right-aligned-header';
+        def.valueParser = (p) => parseDecimalBR(p.newValue as string | number | null);
     }
 
     switch (type) {
@@ -48,7 +49,7 @@ export function toColDef(column: GridColumn, gridEditable: boolean): ColDef {
             def.valueFormatter = (p) => (p.value == null ? '' : formatPct(String(p.value)));
             break;
         case 'quantity':
-            def.valueFormatter = (p) => (p.value == null ? '' : String(p.value).replace('.', ','));
+            def.valueFormatter = (p) => (p.value == null ? '' : formatQuantity(String(p.value)));
             break;
         case 'date':
             def.valueFormatter = (p) => formatDate(p.value);
@@ -64,4 +65,13 @@ export function toColDef(column: GridColumn, gridEditable: boolean): ColDef {
     }
 
     return def;
+}
+
+/** O que o usuário digitou ("1.234,56", "R$ 10,5", "7") → string decimal para o backend ("1234.56"). */
+export function parseDecimalBR(typed: string | number | null | undefined): string | null {
+    const text = String(typed ?? '')
+        .replace(/R\$|\s/g, '')
+        .trim();
+    if (text === '') return null;
+    return text.includes(',') ? text.replace(/\./g, '').replace(',', '.') : text;
 }

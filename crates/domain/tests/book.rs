@@ -1,0 +1,117 @@
+//! `Book`: preço médio no CPF somando contas, com a quantidade de cada conta à parte.
+
+use domain::ledger::{Book, LedgerError, LedgerEvent};
+use rust_decimal_macros::dec;
+
+fn buy(qty: rust_decimal::Decimal, price: rust_decimal::Decimal) -> LedgerEvent {
+    LedgerEvent::Buy {
+        qty,
+        unit_price: price,
+        fees: dec!(0),
+    }
+}
+
+#[test]
+fn avg_price_spans_accounts() {
+    let mut book = Book::default();
+    book.apply(1, &buy(dec!(100), dec!(10))).unwrap();
+    book.apply(2, &buy(dec!(100), dec!(20))).unwrap();
+
+    assert_eq!(book.position().qty, dec!(200));
+    assert_eq!(book.position().avg_price(), dec!(15));
+    assert_eq!(book.account_qty(1), dec!(100));
+    assert_eq!(book.account_qty(2), dec!(100));
+}
+
+#[test]
+fn sell_uses_cpf_average_and_reduces_only_that_account() {
+    let mut book = Book::default();
+    book.apply(1, &buy(dec!(100), dec!(10))).unwrap();
+    book.apply(2, &buy(dec!(100), dec!(20))).unwrap();
+
+    let gain = book
+        .apply(
+            1,
+            &LedgerEvent::Sell {
+                qty: dec!(50),
+                unit_price: dec!(18),
+                fees: dec!(0),
+            },
+        )
+        .unwrap()
+        .expect("venda gera resultado");
+
+    assert_eq!(gain.cost, dec!(750));
+    assert_eq!(gain.result, dec!(150));
+    assert_eq!(book.account_qty(1), dec!(50));
+    assert_eq!(book.account_qty(2), dec!(100));
+    assert_eq!(book.position().avg_price(), dec!(15));
+}
+
+#[test]
+fn selling_more_than_the_account_holds_is_an_error() {
+    let mut book = Book::default();
+    book.apply(1, &buy(dec!(10), dec!(10))).unwrap();
+    book.apply(2, &buy(dec!(100), dec!(10))).unwrap();
+
+    let err = book
+        .apply(
+            1,
+            &LedgerEvent::Sell {
+                qty: dec!(20),
+                unit_price: dec!(10),
+                fees: dec!(0),
+            },
+        )
+        .unwrap_err();
+
+    assert_eq!(
+        err,
+        LedgerError::SellExceedsPosition {
+            held: dec!(10),
+            sold: dec!(20)
+        }
+    );
+    assert_eq!(book.position().qty, dec!(110), "erro não altera a posição");
+}
+
+#[test]
+fn split_scales_every_account() {
+    let mut book = Book::default();
+    book.apply(1, &buy(dec!(10), dec!(10))).unwrap();
+    book.apply(2, &buy(dec!(30), dec!(10))).unwrap();
+    book.apply(1, &LedgerEvent::Split { factor: dec!(2) }).unwrap();
+
+    assert_eq!(book.account_qty(1), dec!(20));
+    assert_eq!(book.account_qty(2), dec!(60));
+    assert_eq!(book.position().avg_price(), dec!(5));
+}
+
+#[test]
+fn set_position_replaces_only_that_account() {
+    let mut book = Book::default();
+    book.apply(1, &buy(dec!(100), dec!(10))).unwrap();
+    book.apply(
+        2,
+        &LedgerEvent::SetPosition {
+            qty: dec!(100),
+            avg_price: dec!(20),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(book.position().qty, dec!(200));
+    assert_eq!(book.position().total_cost, dec!(3000));
+
+    book.apply(
+        2,
+        &LedgerEvent::SetPosition {
+            qty: dec!(50),
+            avg_price: dec!(20),
+        },
+    )
+    .unwrap();
+    assert_eq!(book.position().qty, dec!(150));
+    // Sai o saldo antigo da conta ao PM do CPF (100 × 15) e entra o novo (50 × 20)...
+    assert_eq!(book.position().total_cost, dec!(2500));
+}

@@ -57,3 +57,14 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | Ator da auditoria vem de `http::actor::Actor` (extensão da requisição posta pelo middleware do Authelia na Task 10); sem ele, `local`. | Dev e testes funcionam sem proxy; em produção o middleware recusa quem não vier do Authelia. |
 | 14/12/2026 | Testes de frontend com o Vitest embutido no `vite-plus` (`npm test` → `vp test run`, import de `vite-plus/test`). | Instalar outro `vitest` conflita com a versão do `vite-plus`. |
 | 14/12/2026 | AG Grid Community 37 com `themeQuartz.withParams` ligado às variáveis CSS do app. | Segue claro/escuro sem JS e não fica com a cara padrão. |
+
+## Fase 1 — Task 7 (lançamentos e recálculo)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | `domain::ledger::Book` guarda a posição consolidada no CPF e a quantidade por conta; venda é validada contra a conta onde ocorreu. | Regra da Receita (PM no CPF) sem perder onde o ativo está. Testável sem banco. |
+| 14/12/2026 | Saldo inicial / ajuste de posição numa conta retiram o saldo antigo da conta **ao PM do CPF** e põem o novo saldo ao PM informado. | Coerente com venda (não muda o PM do que fica). |
+| 14/12/2026 | `RecalculatePositions { asset_id }` recalcula o histórico inteiro do ativo (sem o campo `from` do plano). | Carteira pessoal tem poucos lançamentos por ativo; recálculo total é simples e sem bugs de estado parcial. Otimizar só se ficar lento. |
+| 14/12/2026 | Lançamento inválido (ex.: venda > posição) para o recálculo naquele ponto, grava a posição até ali, preenche `assets.ledger_error` e o job termina `succeeded` com `error` preenchido em `job_runs`. Erro de banco marca `failed`. | Erro de dado é visível e não fica tentando de novo; erro de infraestrutura vai para retry. |
+| 14/12/2026 | Conta, ativo e tipo de um lançamento não são editáveis na grade (exclua e lance de novo). | Mudar o ativo exigiria recalcular dois ativos; raro e propenso a erro. |
+| 14/12/2026 | Grade aceita número digitado no jeito brasileiro ("1.234,56", "R$ 10,5") via `parseDecimalBR`. | Teclado numérico pt-BR. |

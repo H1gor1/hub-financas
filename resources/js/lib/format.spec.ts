@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { formatBRL, formatDate, formatPct, formatSigned } from './format';
+import { formatBRL, formatDate, formatPct, formatQuantity, formatSigned } from './format';
 
 describe('format', () => {
     it('formata reais no padrão brasileiro', () => {
@@ -28,5 +28,23 @@ describe('format', () => {
         expect(formatDate('2026-03-02')).toBe('02/03/2026');
         expect(formatDate('2026-03-02T23:30:00Z')).toBe('02/03/2026');
         expect(formatDate(null)).toBe('');
+    });
+});
+
+describe('formatQuantity', () => {
+    it('não mostra zeros à direita e agrupa milhares', () => {
+        expect(formatQuantity('50.0000000000')).toBe('50');
+        expect(formatQuantity('1234.5')).toBe('1.234,5');
+        expect(formatQuantity('0.00012345')).toBe('0,00012345');
+    });
+});
+
+describe('parseDecimalBR', () => {
+    it('aceita o jeito brasileiro de digitar números', async () => {
+        const { parseDecimalBR } = await import('@/components/grid/columns');
+        expect(parseDecimalBR('1.234,56')).toBe('1234.56');
+        expect(parseDecimalBR('R$ 10,5')).toBe('10.5');
+        expect(parseDecimalBR('7')).toBe('7');
+        expect(parseDecimalBR('')).toBeNull();
     });
 });

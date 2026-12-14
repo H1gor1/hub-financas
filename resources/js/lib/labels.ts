@@ -36,3 +36,23 @@ export const priceSources: Record<string, string> = {
     manual: 'Manual',
     none: 'Sem cotação',
 };
+
+export const transactionKinds: Record<string, string> = {
+    buy: 'Compra',
+    sell: 'Venda',
+    dividend: 'Dividendo',
+    jcp: 'JCP',
+    fii_income: 'Rendimento FII',
+    contribution: 'Aporte',
+    withdrawal: 'Resgate',
+    transfer_out: 'Transferência (saída)',
+    transfer_in: 'Transferência (entrada)',
+    fee: 'Taxa',
+    split: 'Desdobramento',
+    reverse_split: 'Grupamento',
+    bonus: 'Bonificação',
+    balance_adjustment: 'Ajuste de saldo',
+    interest: 'Juros',
+    initial_balance: 'Saldo inicial',
+    position_adjustment: 'Ajuste de posição',
+};
