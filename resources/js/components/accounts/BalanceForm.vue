@@ -34,7 +34,7 @@ function submit() {
     });
 }
 
-const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
+const input = 'field';
 </script>
 
 <template>
@@ -48,17 +48,11 @@ const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
         <input v-model="form.amount" inputmode="decimal" placeholder="Valor (R$)" class="w-32" :class="input" />
         <input v-model="form.on_date" type="date" :class="input" aria-label="Data" />
         <input v-model="form.notes" placeholder="Observação (opcional)" :class="input" />
-        <button
-            type="submit"
-            :disabled="form.processing"
-            class="rounded border border-accent px-3 py-1 text-sm text-accent"
-        >
-            Lançar
-        </button>
+        <button type="submit" :disabled="form.processing" class="btn btn-action">Lançar</button>
         <p v-for="(message, field) in form.errors" :key="field" class="w-full text-xs text-negative">
             {{ message }}
         </p>
-        <p class="w-full text-xs text-muted">
+        <p class="w-full text-xs text-secondary">
             O saldo nunca é sobrescrito: cada envio vira um lançamento. "Informar saldo real" cria o saldo inicial na
             primeira vez e, depois, um ajuste com a diferença.
         </p>

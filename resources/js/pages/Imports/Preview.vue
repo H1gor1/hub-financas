@@ -59,11 +59,11 @@ const columns = computed(() => Object.keys(props.rows[0]?.raw ?? {}).sort((a, b)
 const isPreview = computed(() => props.batch.status === 'preview');
 const tone: Record<string, string> = {
     new: 'text-positive',
-    changed: 'text-accent',
-    manual_conflict: 'text-accent',
+    changed: 'text-ink',
+    manual_conflict: 'text-ink',
     unrecognized: 'text-negative',
     error: 'text-negative',
-    duplicate: 'text-muted',
+    duplicate: 'text-secondary',
 };
 
 function confirm() {
@@ -73,7 +73,7 @@ function confirm() {
 
 <template>
     <AppLayout :title="batch.file_name">
-        <p class="mb-4 text-sm text-muted">
+        <p class="mb-4 text-sm text-secondary">
             {{ importKinds[batch.kind] ?? batch.kind }} ·
             {{ isPreview ? 'prévia: nada foi gravado ainda' : 'confirmada' }}
             · <Link href="/imports" class="underline">voltar</Link>
@@ -85,15 +85,15 @@ function confirm() {
 
         <dl v-if="batch.summary.counts" class="mb-6 flex flex-wrap gap-x-6 gap-y-1 text-sm">
             <div v-for="(count, action) in batch.summary.counts" :key="action">
-                <dt class="inline text-muted">{{ rowActions[action] ?? action }}:</dt>
+                <dt class="inline text-secondary">{{ rowActions[action] ?? action }}:</dt>
                 <dd class="num inline font-medium">{{ count }}</dd>
             </div>
         </dl>
 
         <section v-if="divergences.length" class="mb-8">
-            <h2 class="mb-3 text-sm font-semibold text-muted">Posição B3 × posição calculada</h2>
-            <ul class="divide-y divide-line text-sm">
-                <li v-for="d in divergences" :key="d.code" class="flex gap-4 py-2">
+            <h2 class="section-title">Posição B3 × posição calculada</h2>
+            <ul class="text-sm">
+                <li v-for="d in divergences" :key="d.code" class="row flex min-h-[56px] items-center gap-4 py-2">
                     <span class="w-24 font-medium">{{ d.code }}</span>
                     <span class="num">B3: {{ formatQuantity(d.b3_quantity) }}</span>
                     <span class="num">
@@ -108,19 +108,19 @@ function confirm() {
 
         <div class="mb-6 overflow-x-auto">
             <table class="w-full text-left text-sm">
-                <thead class="text-muted">
+                <thead class="text-secondary">
                     <tr>
-                        <th class="py-2 pr-3">Linha</th>
-                        <th class="py-2 pr-3">Situação</th>
+                        <th class="py-2 pr-3 font-[510]">Linha</th>
+                        <th class="py-2 pr-3 font-[510]">Situação</th>
                         <th v-for="col in columns" :key="col" class="py-2 pr-3 whitespace-nowrap">{{ col }}</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-line">
+                <tbody class="divide-y divide-divider">
                     <tr v-for="row in rows" :key="row.id">
                         <td class="num py-2 pr-3">{{ row.line }}</td>
                         <td class="py-2 pr-3">
                             <span :class="tone[row.action]">{{ rowActions[row.action] ?? row.action }}</span>
-                            <span v-if="row.message" class="block text-xs text-muted">{{ row.message }}</span>
+                            <span v-if="row.message" class="block text-xs text-secondary">{{ row.message }}</span>
                         </td>
                         <td v-for="col in columns" :key="col" class="py-2 pr-3 whitespace-nowrap">
                             {{ row.raw[col] }}
@@ -130,13 +130,6 @@ function confirm() {
             </table>
         </div>
 
-        <button
-            v-if="isPreview"
-            type="button"
-            class="rounded border border-accent px-3 py-1 text-sm text-accent"
-            @click="confirm"
-        >
-            Confirmar importação
-        </button>
+        <button v-if="isPreview" type="button" class="btn btn-action" @click="confirm">Confirmar importação</button>
     </AppLayout>
 </template>

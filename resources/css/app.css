@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@import '@fontsource-variable/inter/wght.css';
 
 @source '../js';
 
@@ -6,53 +7,220 @@
 @source not '../../storage';
 @source not '../../target';
 
-/* Modo escuro pela classe `dark` no <html> (alternado pelo usuário, padrão do sistema). */
-@custom-variant dark (&:where(.dark, .dark *));
-
 /*
- * Tokens: neutros + uma única cor de destaque (verde-azulado). Verde/vermelho só para variação.
- * Sem gradiente, sombra pesada, glow ou vidro; bordas de 1px.
+ * Tokens de docs/design.md §6. O tema vem de `data-theme` no <html>, aplicado antes da
+ * primeira pintura por resources/views/app.html (preferência salva em `patrimonio-theme`).
  */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
 :root {
-    --surface: #ffffff;
-    --surface-muted: #f6f6f5;
-    --text: #1c1c1a;
-    --text-muted: #62625e;
-    --border: #e2e2df;
-    --accent: #0f766e;
-    --positive: #15803d;
-    --negative: #b91c1c;
+    --hero: #000000;
+    --hero-text: #ffffff;
+    --hero-label: #d5d5d9;
+    --hero-cents: #8a8a90;
+    --hero-muted: #aaaab1;
+    --hero-divider: #242425;
+    --hero-control: #202023;
+    --hero-nav: #ababaf;
+    --hero-gain: #43dca3;
+    --brand: #696bff;
+    --avatar: #dddfff;
+    --avatar-text: #25236d;
+    --chart-line: #7676ff;
+    --chart-top: #585aff;
+    --chart-bottom: #494fdf;
+    --chart-point: #898aff;
+    --chart-halo: #686aff55;
+    --chart-grid: #36363b;
+    --chart-axis: #99999f;
 }
 
-.dark {
-    --surface: #161615;
-    --surface-muted: #1e1e1d;
-    --text: #ececea;
-    --text-muted: #a3a39e;
-    --border: #2f2f2d;
-    --accent: #2dd4bf;
-    --positive: #4ade80;
-    --negative: #f87171;
+:root,
+[data-theme='light'] {
+    color-scheme: light;
+    --canvas: #ffffff;
+    --ink: #101012;
+    --secondary: #71717a;
+    --divider: #ececef;
+    --row-hover: #fafafa;
+    --control: #f2f2f4;
+    --action: #000000;
+    --action-text: #ffffff;
+    --positive: #008759;
+    --negative: #d53549;
+    --spark-up: #00aa78;
+    --spark-down: #ef4557;
+    --dialog: #ffffff;
+    --dialog-copy: #525258;
+    --dialog-rule: #eeeeee;
+    --close: #eeeeee;
+    --close-icon: #000000;
+    --backdrop: #00000099;
+    --field: #ffffff;
+    --field-border: #dddddd;
+    --footer: #73737a;
 }
 
+[data-theme='dark'] {
+    color-scheme: dark;
+    --canvas: #101113;
+    --ink: #f6f7fa;
+    --secondary: #adafb9;
+    --divider: #2b2c32;
+    --row-hover: #1b1c20;
+    --control: #27282e;
+    --action: #f6f7fa;
+    --action-text: #101113;
+    --positive: #43dca3;
+    --negative: #ff7687;
+    --spark-up: #43dca3;
+    --spark-down: #ff7687;
+    --dialog: #1b1c20;
+    --dialog-copy: #adafb9;
+    --dialog-rule: #2b2c32;
+    --close: #27282e;
+    --close-icon: #f6f7fa;
+    --backdrop: #000000bb;
+    --field: #101113;
+    --field-border: #41424a;
+    --footer: #adafb9;
+    --focus: #999bff;
+    --placeholder: #adafb9;
+}
+
+/* Nomes curtos para o Tailwind: `text-secondary`, `border-divider`, `bg-hero`... */
 @theme inline {
-    --font-sans: ui-sans-serif, system-ui, sans-serif;
-    --color-surface: var(--surface);
-    --color-surface-muted: var(--surface-muted);
-    --color-text: var(--text);
-    --color-muted: var(--text-muted);
-    --color-line: var(--border);
-    --color-accent: var(--accent);
+    --font-sans: 'Inter Variable', Inter, Arial, sans-serif;
+    --color-hero: var(--hero);
+    --color-hero-text: var(--hero-text);
+    --color-hero-label: var(--hero-label);
+    --color-hero-muted: var(--hero-muted);
+    --color-hero-divider: var(--hero-divider);
+    --color-hero-control: var(--hero-control);
+    --color-hero-nav: var(--hero-nav);
+    --color-brand: var(--brand);
+    --color-canvas: var(--canvas);
+    --color-ink: var(--ink);
+    --color-secondary: var(--secondary);
+    --color-divider: var(--divider);
+    --color-row-hover: var(--row-hover);
+    --color-control: var(--control);
+    --color-action: var(--action);
+    --color-action-text: var(--action-text);
     --color-positive: var(--positive);
     --color-negative: var(--negative);
+    --color-field: var(--field);
+    --color-field-border: var(--field-border);
+    --color-footer: var(--footer);
 }
 
 body {
-    background: var(--surface);
-    color: var(--text);
+    background: var(--canvas);
+    color: var(--ink);
+    font-size: 16px;
+}
+
+[data-theme='dark'] :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+}
+
+[data-theme='dark'] ::placeholder {
+    color: var(--placeholder);
+}
+
+/* A barra de rolagem horizontal do AG Grid tem fundo próprio: acompanha o tema. */
+.ag-body-horizontal-scroll,
+.ag-horizontal-left-spacer,
+.ag-horizontal-right-spacer {
+    background: var(--canvas);
 }
 
 .num {
     font-variant-numeric: tabular-nums;
     text-align: right;
+}
+
+@layer components {
+    /* Título de seção (§2). */
+    .section-title {
+        font-size: clamp(24px, 2.2vw, 32px);
+        font-weight: 570;
+        letter-spacing: -0.05em;
+        margin-bottom: 15px;
+    }
+
+    /* Campo de formulário (§4): borda de 1 px, raio de 12 px. */
+    .field {
+        border: 1px solid var(--field-border);
+        border-radius: 12px;
+        background: var(--field);
+        color: var(--ink);
+        padding: 10px 14px;
+        font-size: 14px;
+    }
+
+    .field-label {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        font-size: 14px;
+    }
+
+    /* Botões em cápsula (§4). */
+    .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 9px;
+        height: 36px;
+        padding: 0 16px;
+        border-radius: 99px;
+        font-size: 14px;
+        font-weight: 510;
+        white-space: nowrap;
+        transition: opacity 180ms ease;
+    }
+    .btn:hover:not(:disabled) {
+        opacity: 0.75;
+    }
+    .btn:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+    .btn-action {
+        background: var(--action);
+        color: var(--action-text);
+    }
+    .btn-control {
+        background: var(--control);
+        color: var(--ink);
+    }
+
+    /* Linha de lista (§4): sem cartão, separada por traço de 1 px. */
+    .row {
+        border-bottom: 1px solid var(--divider);
+    }
+    .row:last-child {
+        border-bottom: 0;
+    }
+    .row:hover {
+        background: var(--row-hover);
+    }
+
+    /* Página interna: coluna central alinhada à marca (§3). */
+    .container-page {
+        width: min(87%, 1220px);
+        margin-inline: auto;
+    }
+    @media (max-width: 1000px) {
+        .container-page {
+            width: 92%;
+        }
+    }
+    @media (max-width: 800px) {
+        .container-page {
+            width: 89%;
+        }
+    }
 }

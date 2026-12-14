@@ -1,6 +1,7 @@
 import type { ColDef } from 'ag-grid-community';
 
 import { formatBRL, formatDate, formatPct, formatQuantity } from '@/lib/format';
+import { money, valuesHidden } from '@/lib/privacy';
 
 /** Como uma coluna se comporta na grade. `field` é o nome da coluna no backend. */
 export interface GridColumn {
@@ -43,7 +44,9 @@ export function toColDef(column: GridColumn, gridEditable: boolean): ColDef {
 
     switch (type) {
         case 'money':
-            def.valueFormatter = (p) => (p.value == null ? '' : formatBRL(String(p.value)));
+            def.valueFormatter = (p) => (p.value == null ? '' : money(formatBRL(String(p.value))));
+            // Com o olho fechado, editar revelaria o número: bloqueia até mostrar de novo.
+            if (def.editable === true) def.editable = () => !valuesHidden.value;
             break;
         case 'percent':
             def.valueFormatter = (p) => (p.value == null ? '' : formatPct(String(p.value)));

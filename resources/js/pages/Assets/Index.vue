@@ -32,7 +32,7 @@ const columns: GridColumn[] = [
     { field: 'ledger_error', header: 'Erro no cálculo', editable: false },
 ];
 
-const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
+const input = 'field';
 </script>
 
 <template>
@@ -50,7 +50,7 @@ const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
                 <option v-for="(label, value) in priceSources" :key="value" :value="value">{{ label }}</option>
             </select>
             <input type="hidden" name="is_financial" value="0" />
-            <button type="submit" class="rounded border border-accent px-3 py-1 text-sm text-accent">Adicionar</button>
+            <button type="submit" class="btn btn-action">Adicionar</button>
             <p v-for="(message, field) in errors" :key="field" class="w-full text-xs text-negative">{{ message }}</p>
         </Form>
     </AppLayout>

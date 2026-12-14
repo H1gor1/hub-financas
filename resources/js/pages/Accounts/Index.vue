@@ -55,13 +55,13 @@ const accountColumns: GridColumn[] = [
     { field: 'notes', header: 'Notas' },
 ];
 
-const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
+const input = 'field';
 </script>
 
 <template>
     <AppLayout title="Contas e instituições">
         <section class="mb-10">
-            <h2 class="mb-3 text-sm font-semibold text-muted">Instituições</h2>
+            <h2 class="section-title">Instituições</h2>
             <DataGrid
                 :rows="institutions"
                 :columns="institutionColumns"
@@ -80,15 +80,13 @@ const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
                     <option v-for="(label, value) in institutionKinds" :key="value" :value="value">{{ label }}</option>
                 </select>
                 <input name="country" value="BR" maxlength="2" class="w-16" :class="input" />
-                <button type="submit" class="rounded border border-accent px-3 py-1 text-sm text-accent">
-                    Adicionar
-                </button>
+                <button type="submit" class="btn btn-action">Adicionar</button>
                 <p v-if="errors.name" class="w-full text-xs text-negative">{{ errors.name }}</p>
             </Form>
         </section>
 
         <section>
-            <h2 class="mb-3 text-sm font-semibold text-muted">Contas</h2>
+            <h2 class="section-title">Contas</h2>
             <DataGrid
                 :rows="accountRows"
                 :columns="accountColumns"
@@ -110,9 +108,7 @@ const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
                     <option v-for="(label, value) in accountKinds" :key="value" :value="value">{{ label }}</option>
                 </select>
                 <input name="currency" value="BRL" maxlength="3" class="w-20" :class="input" />
-                <button type="submit" class="rounded border border-accent px-3 py-1 text-sm text-accent">
-                    Adicionar
-                </button>
+                <button type="submit" class="btn btn-action">Adicionar</button>
                 <p v-for="(message, field) in errors" :key="field" class="w-full text-xs text-negative">
                     {{ message }}
                 </p>
@@ -120,7 +116,7 @@ const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
         </section>
 
         <section v-if="accounts.length" class="mt-10">
-            <h2 class="mb-3 text-sm font-semibold text-muted">Movimentar saldo</h2>
+            <h2 class="section-title">Movimentar saldo</h2>
             <BalanceForm :accounts="accounts" />
         </section>
     </AppLayout>

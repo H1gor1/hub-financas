@@ -33,18 +33,18 @@ function resolve(row: Row, ignore = false) {
     );
 }
 
-const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
+const input = 'field';
 </script>
 
 <template>
     <AppLayout title="Revisar linhas importadas">
-        <p v-if="rows.length === 0" class="text-sm text-muted">Nada para revisar.</p>
-        <ul class="divide-y divide-line">
-            <li v-for="row in rows" :key="row.id" class="py-4 text-sm">
-                <p class="font-medium">
+        <p v-if="rows.length === 0" class="text-sm text-secondary">Nada para revisar.</p>
+        <ul>
+            <li v-for="row in rows" :key="row.id" class="row py-5 text-sm">
+                <p class="text-[16px] font-[600] tracking-[-0.4px]">
                     {{ row.raw['Movimentação'] }} · {{ row.raw['Produto'] }} · {{ row.raw['Data'] }}
                 </p>
-                <p class="text-muted">
+                <p class="text-secondary">
                     Qtd. {{ row.raw['Quantidade'] }} · Preço {{ row.raw['Preço unitário'] }} · Valor
                     {{ row.raw['Valor da Operação'] }}
                 </p>
@@ -63,14 +63,12 @@ const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
                     <button
                         type="button"
                         :disabled="choices[row.id].kind === ''"
-                        class="rounded border border-accent px-3 py-1 text-accent disabled:opacity-40"
+                        class="btn btn-action"
                         @click="resolve(row)"
                     >
                         Criar lançamento
                     </button>
-                    <button type="button" class="rounded border border-line px-3 py-1" @click="resolve(row, true)">
-                        Ignorar
-                    </button>
+                    <button type="button" class="btn btn-control" @click="resolve(row, true)">Ignorar</button>
                 </div>
             </li>
         </ul>

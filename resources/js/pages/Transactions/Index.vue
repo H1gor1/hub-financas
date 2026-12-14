@@ -43,7 +43,7 @@ const columns: GridColumn[] = [
     { field: 'notes', header: 'Notas' },
 ];
 
-const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
+const input = 'field';
 </script>
 
 <template>
@@ -75,7 +75,7 @@ const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
             <input name="quantity" inputmode="decimal" placeholder="Quantidade" class="w-28" :class="input" />
             <input name="unit_price" inputmode="decimal" placeholder="Preço" class="w-28" :class="input" />
             <input name="fees" inputmode="decimal" placeholder="Custos" class="w-24" :class="input" />
-            <button type="submit" class="rounded border border-accent px-3 py-1 text-sm text-accent">Lançar</button>
+            <button type="submit" class="btn btn-action">Lançar</button>
             <p v-for="(message, field) in errors" :key="field" class="w-full text-xs text-negative">{{ message }}</p>
         </Form>
     </AppLayout>

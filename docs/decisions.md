@@ -92,6 +92,17 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | **"Informar saldo real" igual ao calculado não cria lançamento.** | Evita ajustes de R$ 0,00 no histórico. |
 | 14/12/2026 | **Rota `POST /accounts/{account}/balance` como sub-recurso** (`handlers/account_balances.rs`). | Convenção do projeto: operação fora do CRUD vira sub-recurso, não verbo extra no handler de contas. |
 
+## Fase 1 — Task 8c (visual do docs/design.md)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | **Inter variável servida pelo próprio app** (`@fontsource-variable/inter`, licença OFL), não pelo Google Fonts. | Nada sai do servidor para terceiros ao abrir o painel; funciona sem internet. |
+| 14/12/2026 | **Tema aplicado por `<script>` inline em `app.html`** antes da primeira pintura; troca e acompanhamento do sistema em `lib/theme.ts`. | Sem "piscar" claro → escuro ao carregar (§1 do guia). |
+| 14/12/2026 | **Olho (modo privacidade) salvo em `localStorage` (`patrimonio-hide-values`)** e aplicado pelo `money()` de `lib/privacy.ts`. Com o olho fechado, células de dinheiro da grade não editam. | Editar mostraria o número real; esconder precisa valer em toda tela e sobreviver ao recarregar. |
+| 14/12/2026 | **Grades de edição (AG Grid) mantêm linhas compactas**, com as cores do guia; as linhas de 84 px do guia ficam para as listas de leitura (Carteira, importações). | A grade é ferramenta de planilha: linhas altas esconderiam metade dos dados. |
+| 14/12/2026 | **Grade com até 12 linhas cresce com o conteúdo; acima disso, altura fixa com rolagem.** | Evita o vazio grande abaixo de tabelas pequenas. |
+| 14/12/2026 | **Sem sino nem avatar na barra superior** por enquanto (uso pessoal, sem notificações ainda). Ficam tema e olho. | Não desenhar controles que não fazem nada. |
+
 ## Pedidos do usuário em 14/12/2026 (18:45)
 
 | Data | Decisão | Por quê |

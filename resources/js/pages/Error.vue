@@ -9,8 +9,8 @@ defineProps<{
 
 <template>
     <div class="flex min-h-screen items-center justify-center px-6">
-        <main class="flex items-center gap-4 text-neutral-600">
-            <span class="border-r border-neutral-300 pr-4 text-lg font-medium text-neutral-900">
+        <main class="flex items-center gap-4 text-secondary">
+            <span class="border-r border-divider pr-4 text-lg font-[600] text-ink">
                 {{ error.status }}
             </span>
             <p class="text-sm">{{ error.message }}</p>
