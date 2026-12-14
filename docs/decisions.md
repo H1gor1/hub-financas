@@ -116,6 +116,14 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | **Modo privado mascara montantes (inclusive o resultado em R$), mas não percentuais.** | Percentual não revela quanto dinheiro há. |
 | 14/12/2026 | **"Carteira" vira a primeira aba e o destino da marca.** Sem gráfico de evolução por enquanto. | Ainda não há histórico de preços para desenhar a curva (fase 2). |
 
+## Fase 1 — Task 10 (Authelia)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | Middleware global antes da sessão e do CSRF. Só GET e HEAD em `/up` são públicos. Removida a rota de exemplo `/api/version`. | Toda rota nova já exige o proxy. A verificação de saúde funciona mesmo sem credenciais configuradas. |
+| 14/12/2026 | O proxy deve substituir `X-Proxy-Secret` e `Remote-User`. O app exige um único valor por header, recusa configuração vazia e compara os hashes SHA-256 do segredo em tempo constante com `subtle`. | Evita ambiguidade nos headers e mantém o tamanho da comparação fixo. |
+| 14/12/2026 | O middleware remove o segredo antes de chamar o handler e registra o usuário autorizado como `Actor`. Testes HTTP usam `via_proxy` com credenciais fictícias. | A auditoria recebe o usuário do Authelia. A mesma checagem vale em desenvolvimento, testes e produção. |
+
 ## Pedidos do usuário em 14/12/2026 (18:45)
 
 | Data | Decisão | Por quê |

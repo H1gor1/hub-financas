@@ -1,10 +1,11 @@
 use app::models::{Account, AccountKind, AuditLog, Institution, InstitutionKind};
+use app::testing::via_proxy;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn create_account_requires_institution(app: Application) {
-    app.post("/accounts")
+    via_proxy(app.post("/accounts"))
         .json(json!({ "institution_id": 999, "name": "Conta", "currency": "BRL", "kind": "brokerage" }))
         .await
         .assert_invalid(&["institution_id"]);
@@ -28,7 +29,7 @@ async fn editing_marks_field_locked_and_manual(app: Application) {
     .await
     .unwrap();
 
-    app.patch(format!("/accounts/{}", account.id))
+    via_proxy(app.patch(format!("/accounts/{}", account.id)))
         .json(json!({ "name": "Novo" }))
         .await
         .assert_redirect();
@@ -44,6 +45,6 @@ async fn editing_marks_field_locked_and_manual(app: Application) {
         .await
         .unwrap()
         .expect("edição auditada");
-    assert_eq!(audit.actor, "local");
+    assert_eq!(audit.actor, app::testing::ALLOWED_USER);
     assert_eq!(audit.origin, "manual");
 }

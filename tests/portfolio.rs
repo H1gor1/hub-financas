@@ -7,6 +7,7 @@ use app::models::{
     SnapshotSheet,
 };
 use app::services::{export, portfolio};
+use app::testing::via_proxy;
 use calamine::{Data, Reader, Xlsx, open_workbook_from_rs};
 use laravel::model::create;
 use laravel::numeric::Decimal;
@@ -17,7 +18,7 @@ use laravel::time::civil::date;
 async fn portfolio_shows_value_and_result_from_last_b3_price(app: Application) {
     scenario(&app).await;
 
-    app.get("/portfolio")
+    via_proxy(app.get("/portfolio"))
         .await
         .assert_inertia()
         .component("Portfolio/Index")
@@ -45,7 +46,7 @@ async fn portfolio_shows_value_and_result_from_last_b3_price(app: Application) {
 async fn csv_uses_semicolon_and_decimal_comma(app: Application) {
     scenario(&app).await;
 
-    let response = app.get("/portfolio/export.csv").await;
+    let response = via_proxy(app.get("/portfolio/export.csv")).await;
     response.assert_ok().assert_download("carteira.csv");
 
     let body = response.text();
@@ -66,7 +67,7 @@ async fn csv_uses_semicolon_and_decimal_comma(app: Application) {
 async fn xlsx_export_has_numeric_cells(app: Application) {
     scenario(&app).await;
 
-    app.get("/portfolio/export.xlsx")
+    via_proxy(app.get("/portfolio/export.xlsx"))
         .await
         .assert_ok()
         .assert_download("carteira.xlsx");
@@ -113,7 +114,7 @@ async fn scenario(app: &Application) {
         })
         .await
         .unwrap();
-        app.post("/transactions")
+        via_proxy(app.post("/transactions"))
             .json(json!({
                 "account_id": account.id, "asset_id": asset.id, "kind": "buy",
                 "trade_date": "2026-12-01", "quantity": if symbol == "EXMP3" { "100" } else { "10" },

@@ -2,8 +2,7 @@
 
 use laravel::prelude::*;
 
-/// Nome do usuário autenticado. O middleware de proxy confiável (Authelia) o insere
-/// nas extensões da requisição; sem ele (dev e testes) o ator é `local`.
+/// Usuário autenticado pelo proxy e usado na auditoria.
 #[derive(Clone, Debug)]
 pub struct Actor(pub String);
 

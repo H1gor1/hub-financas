@@ -3,6 +3,7 @@
 use app::models::{
     Account, AccountKind, Asset, AssetClass, AuditLog, Institution, InstitutionKind, JobRun, PositionDaily, Transaction,
 };
+use app::testing::via_proxy;
 use laravel::model::create;
 use laravel::numeric::Decimal;
 use laravel::testing::prelude::*;
@@ -17,7 +18,7 @@ async fn editing_past_buy_recalculates_avg(app: Application) {
     assert_position(asset.id, "150", "1607.5", "10.71666667").await;
 
     let first = first_transaction(asset.id).await;
-    app.patch(format!("/transactions/{}", first.id))
+    via_proxy(app.patch(format!("/transactions/{}", first.id)))
         .json(json!({ "unit_price": "11" }))
         .await
         .assert_redirect();
@@ -48,7 +49,7 @@ async fn sell_exceeding_sets_ledger_error_and_job_succeeds_partially(app: Applic
     let (account, asset) = account_and_asset("A").await;
     post_buy(&app, account.id, asset.id, "2026-01-05", "10", "10", "0").await;
 
-    app.post("/transactions")
+    via_proxy(app.post("/transactions"))
         .json(json!({
             "account_id": account.id, "asset_id": asset.id, "kind": "sell",
             "trade_date": "2026-01-10", "quantity": "50", "unit_price": "12",
@@ -79,7 +80,7 @@ async fn edit_from_grid_sets_locked_field_and_audit(app: Application) {
     post_buy(&app, account.id, asset.id, "2026-01-05", "100", "10", "0").await;
     let entry = first_transaction(asset.id).await;
 
-    app.patch(format!("/transactions/{}", entry.id))
+    via_proxy(app.patch(format!("/transactions/{}", entry.id)))
         .json(json!({ "quantity": "120" }))
         .await
         .assert_redirect();
@@ -121,7 +122,7 @@ async fn account_and_asset(name: &str) -> (Account, Asset) {
 }
 
 async fn post_buy(app: &Application, account_id: i64, asset_id: i64, date: &str, qty: &str, price: &str, fees: &str) {
-    app.post("/transactions")
+    via_proxy(app.post("/transactions"))
         .json(json!({
             "account_id": account_id, "asset_id": asset_id, "kind": "buy",
             "trade_date": date, "quantity": qty, "unit_price": price, "fees": fees,

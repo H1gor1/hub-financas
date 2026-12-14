@@ -2,6 +2,7 @@
 
 use app::models::{Account, AccountKind, Institution, InstitutionKind, Transaction, TransactionKind};
 use app::services::balances;
+use app::testing::via_proxy;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -60,14 +61,14 @@ async fn balance_is_sum_of_cash_transactions(app: Application) {
     assert_eq!(balance(account.id).await, "1299.5");
     assert_eq!(balance(other.id).await, "70");
 
-    app.post(format!("/accounts/{}/balance", account.id))
+    via_proxy(app.post(format!("/accounts/{}/balance", account.id)))
         .json(json!({ "operation": "withdraw", "amount": "-5", "on_date": "2026-12-14" }))
         .await
         .assert_invalid(&["amount"]);
 }
 
 async fn post_balance(app: &Application, account_id: i64, operation: &str, amount: &str) {
-    app.post(format!("/accounts/{account_id}/balance"))
+    via_proxy(app.post(format!("/accounts/{account_id}/balance")))
         .json(json!({ "operation": operation, "amount": amount, "on_date": "2026-12-14" }))
         .await
         .assert_redirect();

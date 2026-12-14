@@ -39,6 +39,7 @@ domain = { path = "crates/domain" }
 hex = "0.4"
 importers = { path = "crates/importers" }
 sha2 = "0.10"
+subtle = "2.6"
 rust_decimal = { workspace = true }
 # Gera a exportação XLSX da carteira (e as planilhas fictícias dos testes de importação).
 rust_xlsxwriter = "0.92"

@@ -5,6 +5,7 @@ use app::models::{
     Transaction,
 };
 use app::services::import::divergence;
+use app::testing::via_proxy;
 use laravel::http::client::Attachment;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -48,7 +49,7 @@ async fn changed_row_respects_locked_fields(app: Application) {
     confirm(&app, &batch).await;
 
     let entry = Transaction::query().first().await.unwrap().unwrap();
-    app.patch(format!("/transactions/{}", entry.id))
+    via_proxy(app.patch(format!("/transactions/{}", entry.id)))
         .json(json!({ "unit_price": "11" }))
         .await
         .assert_redirect();
@@ -87,7 +88,7 @@ async fn unknown_kind_goes_to_review_queue(app: Application) {
         0,
         "nada é criado sem decisão do usuário"
     );
-    app.get("/imports/review")
+    via_proxy(app.get("/imports/review"))
         .await
         .assert_ok()
         .assert_inertia()
@@ -102,7 +103,7 @@ async fn resolving_review_item_creates_transaction_with_origin_import_b3(app: Ap
     confirm(&app, &batch).await;
     let row = rows(&batch).await.remove(0);
 
-    app.post(format!("/import-rows/{}/resolve", row.id))
+    via_proxy(app.post(format!("/import-rows/{}/resolve", row.id)))
         .json(json!({ "kind": "dividend", "asset_id": null }))
         .await
         .assert_redirect();
@@ -125,7 +126,7 @@ async fn position_import_reports_divergence(app: Application) {
     confirm(&app, &batch).await;
 
     let file = positions(&[("ABCD3", 90.0), ("WXYZ11", 10.0)]);
-    app.post("/imports")
+    via_proxy(app.post("/imports"))
         .attach("file", Attachment::from_data(file, "posicao.xlsx"))
         .form([("kind", "b3_position")])
         .await
@@ -139,7 +140,7 @@ async fn position_import_reports_divergence(app: Application) {
     let unknown = report.iter().find(|d| d.code == "WXYZ11").unwrap();
     assert_eq!(unknown.computed_quantity, None);
 
-    app.get(format!("/imports/{}", batch.id))
+    via_proxy(app.get(format!("/imports/{}", batch.id)))
         .await
         .assert_ok()
         .assert_inertia()
@@ -213,7 +214,7 @@ fn positions(rows: &[(&str, f64)]) -> Vec<u8> {
 }
 
 async fn upload_movements(app: &Application, file: &[u8], account_id: i64) -> ImportBatch {
-    app.post("/imports")
+    via_proxy(app.post("/imports"))
         .attach("file", Attachment::from_data(file.to_vec(), "movimentacao.xlsx"))
         .form([("kind", "b3_movement"), ("account_id", &account_id.to_string())])
         .await
@@ -222,7 +223,7 @@ async fn upload_movements(app: &Application, file: &[u8], account_id: i64) -> Im
 }
 
 async fn confirm(app: &Application, batch: &ImportBatch) {
-    app.post(format!("/imports/{}/confirm", batch.id))
+    via_proxy(app.post(format!("/imports/{}/confirm", batch.id)))
         .await
         .assert_redirect();
 }

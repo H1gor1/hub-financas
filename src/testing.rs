@@ -12,6 +12,8 @@ pub fn configure() -> ApplicationBuilder {
         .with_envs([
             ("APP_ENV", "testing"),
             ("APP_DEBUG", "true"),
+            ("AUTH_PROXY_SECRET", PROXY_SECRET),
+            ("AUTH_ALLOWED_USER", ALLOWED_USER),
             ("BCRYPT_ROUNDS", "4"),
             ("BROADCAST_CONNECTION", "discard"),
             ("CACHE_STORE", "memory"),
@@ -26,4 +28,13 @@ pub fn configure() -> ApplicationBuilder {
             ("WORKFLOW_STORE", "memory"),
         ])
         .refresh_database()
+}
+
+pub const PROXY_SECRET: &str = "test-proxy-secret";
+pub const ALLOWED_USER: &str = "alice";
+
+pub fn via_proxy(request: laravel::testing::TestRequest) -> laravel::testing::TestRequest {
+    request
+        .header("X-Proxy-Secret", PROXY_SECRET)
+        .header("Remote-User", ALLOWED_USER)
 }
