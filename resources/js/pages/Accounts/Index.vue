@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Form } from '@inertiajs/vue3';
+import { computed } from 'vue';
 
+import BalanceForm from '@/components/accounts/BalanceForm.vue';
 import DataGrid from '@/components/grid/DataGrid.vue';
 import type { GridColumn } from '@/components/grid/columns';
 import AppLayout from '@/layouts/AppLayout.vue';
@@ -24,7 +26,16 @@ interface Account {
     notes: string | null;
 }
 
-const props = defineProps<{ institutions: Institution[]; accounts: Account[] }>();
+const props = defineProps<{
+    institutions: Institution[];
+    accounts: Account[];
+    /** Saldo em dinheiro por conta (soma dos lançamentos sem ativo). */
+    balances: Record<string, string>;
+}>();
+
+const accountRows = computed(() =>
+    props.accounts.map((account) => ({ ...account, balance: props.balances[String(account.id)] ?? null })),
+);
 
 const institutionNames = Object.fromEntries(props.institutions.map((i) => [String(i.id), i.name]));
 
@@ -39,6 +50,7 @@ const accountColumns: GridColumn[] = [
     { field: 'name', header: 'Conta', pinned: true },
     { field: 'institution_id', header: 'Instituição', type: 'choice', options: institutionNames, editable: false },
     { field: 'kind', header: 'Tipo', type: 'choice', options: accountKinds },
+    { field: 'balance', header: 'Saldo', type: 'money', editable: false },
     { field: 'currency', header: 'Moeda' },
     { field: 'notes', header: 'Notas' },
 ];
@@ -78,7 +90,7 @@ const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
         <section>
             <h2 class="mb-3 text-sm font-semibold text-muted">Contas</h2>
             <DataGrid
-                :rows="accounts"
+                :rows="accountRows"
                 :columns="accountColumns"
                 editable
                 @cell-change="(change) => saveCell('accounts', change)"
@@ -105,6 +117,11 @@ const input = 'rounded border border-line bg-surface px-2 py-1 text-sm';
                     {{ message }}
                 </p>
             </Form>
+        </section>
+
+        <section v-if="accounts.length" class="mt-10">
+            <h2 class="mb-3 text-sm font-semibold text-muted">Movimentar saldo</h2>
+            <BalanceForm :accounts="accounts" />
         </section>
     </AppLayout>
 </template>

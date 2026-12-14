@@ -83,6 +83,15 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | **A Posição B3 só informa divergência** (quantidade da B3 × calculada pelos lançamentos), nunca corrige. A data da foto é o dia de hoje em São Paulo. | A fonte da verdade são os lançamentos; a planilha de posição não traz data. |
 | 14/12/2026 | **Ativo novo criado pela importação recebe classe pelo sufixo do código** (11 → FII, 32–39 → BDR, 3–8 → ação). | Bom o bastante para a B3; a classe é editável na tela de ativos. |
 
+## Fase 1 — Task 8b (saldo das contas)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | **Sinais dos lançamentos de dinheiro:** `initial_balance`, `contribution` e `withdrawal` guardam o valor positivo (a saída é subtraída pelo tipo); `balance_adjustment` guarda a diferença já com sinal. | O usuário digita sempre valores positivos em "Entrada" e "Saída"; o ajuste pode ir para os dois lados. |
+| 14/12/2026 | **Saldo é calculado em SQL (`SUM` agrupado por conta)** em `services/balances.rs`, considerando só lançamentos sem ativo e não excluídos. | Uma consulta para todas as contas da tela; nada de coluna de saldo para ficar dessincronizada. |
+| 14/12/2026 | **"Informar saldo real" igual ao calculado não cria lançamento.** | Evita ajustes de R$ 0,00 no histórico. |
+| 14/12/2026 | **Rota `POST /accounts/{account}/balance` como sub-recurso** (`handlers/account_balances.rs`). | Convenção do projeto: operação fora do CRUD vira sub-recurso, não verbo extra no handler de contas. |
+
 ## Pedidos do usuário em 14/12/2026 (18:45)
 
 | Data | Decisão | Por quê |

@@ -64,8 +64,12 @@ pub async fn index() -> laravel::Result<Page> {
         .order_by(Account::name)
         .get()
         .await?;
+    let balances = crate::services::balances::all().await?;
 
-    Ok(inertia::render("Accounts/Index", props! { institutions, accounts }))
+    Ok(inertia::render(
+        "Accounts/Index",
+        props! { institutions, accounts, balances },
+    ))
 }
 
 pub async fn store(input: ValidRequest<NewAccount>) -> laravel::Result<Redirect> {
