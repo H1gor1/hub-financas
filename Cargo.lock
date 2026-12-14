@@ -2745,6 +2745,7 @@ dependencies = [
 name = "patrimonio"
 version = "0.1.0"
 dependencies = [
+ "calamine",
  "domain",
  "hex",
  "importers",

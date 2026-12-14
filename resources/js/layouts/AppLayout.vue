@@ -11,6 +11,7 @@ import { theme, toggleTheme } from '@/lib/theme';
 defineProps<{ title: string }>();
 
 const links = [
+    { href: '/portfolio', label: 'Carteira' },
     { href: '/accounts', label: 'Contas' },
     { href: '/assets', label: 'Ativos' },
     { href: '/transactions', label: 'Lançamentos' },
@@ -30,7 +31,7 @@ const dark = computed(() => theme.value === 'dark');
                 class="container-page grid grid-cols-[1fr_auto] items-center gap-y-3 border-b border-hero-divider py-4 min-[801px]:h-[88px] min-[801px]:grid-cols-[1fr_auto_1fr] min-[801px]:py-0"
             >
                 <Link
-                    href="/accounts"
+                    href="/portfolio"
                     class="col-start-1 row-start-1 flex items-center gap-2"
                     aria-label="Patrimônio — início"
                 >
@@ -40,7 +41,7 @@ const dark = computed(() => theme.value === 'dark');
 
                 <nav
                     aria-label="Navegação principal"
-                    class="col-span-2 col-start-1 row-start-2 -mx-1 flex gap-1 overflow-x-auto min-[801px]:col-span-1 min-[801px]:col-start-2 min-[801px]:row-start-1"
+                    class="col-span-2 col-start-1 row-start-2 -mx-1 flex gap-1 overflow-x-auto [scrollbar-width:none] min-[801px]:col-span-1 min-[801px]:col-start-2 min-[801px]:row-start-1"
                 >
                     <Link
                         v-for="link in links"

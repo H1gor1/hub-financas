@@ -23,6 +23,7 @@
     --hero-control: #202023;
     --hero-nav: #ababaf;
     --hero-gain: #43dca3;
+    --hero-loss: #ff7687;
     --brand: #696bff;
     --avatar: #dddfff;
     --avatar-text: #25236d;
@@ -95,6 +96,9 @@
     --color-hero-text: var(--hero-text);
     --color-hero-label: var(--hero-label);
     --color-hero-muted: var(--hero-muted);
+    --color-hero-cents: var(--hero-cents);
+    --color-hero-gain: var(--hero-gain);
+    --color-hero-loss: var(--hero-loss);
     --color-hero-divider: var(--hero-divider);
     --color-hero-control: var(--hero-control);
     --color-hero-nav: var(--hero-nav);
@@ -127,6 +131,11 @@ body {
 
 [data-theme='dark'] ::placeholder {
     color: var(--placeholder);
+}
+
+/* Com poucas linhas (autoHeight) o AG Grid reserva 150 px vazios para o aviso de "sem linhas"; aqui não usamos. */
+.ag-root-wrapper .ag-grid-scrolling-rows.ag-layout-auto-height {
+    min-height: 0;
 }
 
 /* A barra de rolagem horizontal do AG Grid tem fundo próprio: acompanha o tema. */

@@ -30,6 +30,8 @@ const columnDefs = computed(() => props.columns.map((column) => toColDef(column,
 
 // Cores de docs/design.md via variáveis CSS: a grade segue o tema claro/escuro sem JS.
 const theme = themeQuartz.withParams({
+    // Barras de rolagem nativas seguem o `color-scheme` da página (claro/escuro).
+    browserColorScheme: 'inherit',
     accentColor: 'var(--brand)',
     backgroundColor: 'var(--canvas)',
     foregroundColor: 'var(--ink)',

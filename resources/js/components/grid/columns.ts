@@ -1,13 +1,13 @@
 import type { ColDef } from 'ag-grid-community';
 
-import { formatBRL, formatDate, formatPct, formatQuantity } from '@/lib/format';
+import { formatBRL, formatDate, formatPct, formatQuantity, formatSigned } from '@/lib/format';
 import { money, valuesHidden } from '@/lib/privacy';
 
 /** Como uma coluna se comporta na grade. `field` é o nome da coluna no backend. */
 export interface GridColumn {
     field: string;
     header: string;
-    type?: 'text' | 'money' | 'quantity' | 'percent' | 'date' | 'choice' | 'boolean';
+    type?: 'text' | 'money' | 'signedMoney' | 'quantity' | 'percent' | 'signedPercent' | 'date' | 'choice' | 'boolean';
     /** Para `choice`: valor gravado → rótulo em pt-BR. */
     options?: Record<string, string>;
     editable?: boolean;
@@ -22,7 +22,13 @@ export interface CellChange {
     newValue: unknown;
 }
 
-const NUMERIC = ['money', 'quantity', 'percent'];
+const NUMERIC = ['money', 'signedMoney', 'quantity', 'percent', 'signedPercent'];
+
+// Resultado: sinal junto da cor (docs/design.md §2).
+const SIGN_COLORS = {
+    'text-positive': (p: { value: unknown }) => Number(p.value) > 0,
+    'text-negative': (p: { value: unknown }) => Number(p.value) < 0,
+};
 
 /** Traduz nossa descrição simples de coluna para a configuração do AG Grid. */
 export function toColDef(column: GridColumn, gridEditable: boolean): ColDef {
@@ -47,6 +53,14 @@ export function toColDef(column: GridColumn, gridEditable: boolean): ColDef {
             def.valueFormatter = (p) => (p.value == null ? '' : money(formatBRL(String(p.value))));
             // Com o olho fechado, editar revelaria o número: bloqueia até mostrar de novo.
             if (def.editable === true) def.editable = () => !valuesHidden.value;
+            break;
+        case 'signedMoney':
+            def.valueFormatter = (p) => (p.value == null ? '' : money(formatSigned(String(p.value), 'money')));
+            def.cellClassRules = SIGN_COLORS;
+            break;
+        case 'signedPercent':
+            def.valueFormatter = (p) => (p.value == null ? '' : formatSigned(String(p.value)));
+            def.cellClassRules = SIGN_COLORS;
             break;
         case 'percent':
             def.valueFormatter = (p) => (p.value == null ? '' : formatPct(String(p.value)));

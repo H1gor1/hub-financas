@@ -103,6 +103,19 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | **Grade com até 12 linhas cresce com o conteúdo; acima disso, altura fixa com rolagem.** | Evita o vazio grande abaixo de tabelas pequenas. |
 | 14/12/2026 | **Sem sino nem avatar na barra superior** por enquanto (uso pessoal, sem notificações ainda). Ficam tema e olho. | Não desenhar controles que não fazem nada. |
 
+## Fase 1 — Task 9 (carteira e exportação)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | **Carteira lê a última linha consolidada de `positions_daily` (conta nula) e o último fechamento da Posição B3 pelo código.** Uma consulta só, com `DISTINCT ON`. | O preço médio vale no CPF; cotação automática só chega na fase 2. |
+| 14/12/2026 | **Ativo sem preço aparece na lista, mas fica fora do valor e do resultado do topo**; o custo dele é mostrado à parte ("Fora da conta"). | Somar custo como se fosse valor inventaria um resultado zero. |
+| 14/12/2026 | **A carteira usa a grade (só leitura), não as linhas de 84 px.** | São 12 colunas; o plano pede primeira coluna fixa e rolagem horizontal no celular. |
+| 14/12/2026 | **CSV com BOM UTF-8, `;`, vírgula decimal, sem separador de milhar e datas dd/mm/aaaa; resultado % em pontos percentuais.** | É o que o Excel em pt-BR abre direto, com acentos corretos. |
+| 14/12/2026 | **XLSX com números e datas como células numéricas** (formatos `R$`, `0,00%`, `dd/mm/aaaa`); `%` guardado como fração. | Somas, filtros e gráficos funcionam sem converter texto. |
+| 14/12/2026 | **Rotas `GET /portfolio/export.csv` e `.xlsx` num sub-recurso `portfolio_exports`.** | Mantém `portfolio` só com `index`, como pede o AGENTS.md. |
+| 14/12/2026 | **Modo privado mascara montantes (inclusive o resultado em R$), mas não percentuais.** | Percentual não revela quanto dinheiro há. |
+| 14/12/2026 | **"Carteira" vira a primeira aba e o destino da marca.** Sem gráfico de evolução por enquanto. | Ainda não há histórico de preços para desenhar a curva (fase 2). |
+
 ## Pedidos do usuário em 14/12/2026 (18:45)
 
 | Data | Decisão | Por quê |

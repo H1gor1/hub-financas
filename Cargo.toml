@@ -40,10 +40,12 @@ hex = "0.4"
 importers = { path = "crates/importers" }
 sha2 = "0.10"
 rust_decimal = { workspace = true }
+# Gera a exportação XLSX da carteira (e as planilhas fictícias dos testes de importação).
+rust_xlsxwriter = "0.92"
 
 [dev-dependencies]
-# Monta planilhas fictícias em memória nos testes de importação.
-rust_xlsxwriter = "0.92"
+# Lê de volta o XLSX exportado nos testes (mesma versão usada em crates/importers).
+calamine = "0.32"
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

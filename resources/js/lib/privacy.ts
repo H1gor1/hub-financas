@@ -6,7 +6,9 @@ const STORAGE_KEY = 'patrimonio-hide-values';
 
 export const valuesHidden = ref(typeof localStorage !== 'undefined' && localStorage.getItem(STORAGE_KEY) === '1');
 
-watch(valuesHidden, (hidden) => localStorage.setItem(STORAGE_KEY, hidden ? '1' : '0'));
+watch(valuesHidden, (hidden) => {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, hidden ? '1' : '0');
+});
 
 export const MASKED_MONEY = 'R$ •••••';
 

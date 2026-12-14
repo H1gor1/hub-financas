@@ -1,6 +1,8 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{account_balances, accounts, assets, home, imports, institutions, transactions};
+use crate::http::handlers::{
+    account_balances, accounts, assets, home, imports, institutions, portfolio, portfolio_exports, transactions,
+};
 
 pub fn routes(route: &mut Router) {
     route.get("/", home::show);
@@ -24,6 +26,10 @@ pub fn routes(route: &mut Router) {
     route.post("/transactions", transactions::store);
     route.patch("/transactions/{transaction}", transactions::update);
     route.delete("/transactions/{transaction}", transactions::destroy);
+
+    route.get("/portfolio", portfolio::index);
+    route.get("/portfolio/export.csv", portfolio_exports::csv);
+    route.get("/portfolio/export.xlsx", portfolio_exports::xlsx);
 
     route.get("/imports", imports::index);
     route.post("/imports", imports::store);
