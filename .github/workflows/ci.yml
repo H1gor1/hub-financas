@@ -85,6 +85,10 @@ jobs:
 
             - name: Test
               run: npm test
+              env:
+                  # O Vitest carrega o vite.config.ts e o plugin Laravel recusa "servidor HMR em CI".
+                  # Os testes não sobem HMR; a checagem só vale para o servidor de desenvolvimento.
+                  LARAVEL_BYPASS_ENV_CHECK: '1'
 
             - name: Build assets
               run: npm run build
