@@ -1,0 +1,7 @@
+users:
+  exemplo:
+    disabled: false
+    displayname: "Usuário do Patrimônio"
+    password: "SUBSTITUA_PELO_HASH_ARGON2ID"
+    email: "usuario@example.invalid"
+    groups: []

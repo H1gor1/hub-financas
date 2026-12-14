@@ -1,0 +1,31 @@
+[Unit]
+Description=PostgreSQL do Patrimônio
+
+[Container]
+Image=docker.io/library/postgres:18-alpine
+ContainerName=patrimonio-db
+Network=patrimonio-internal.network
+Volume=patrimonio-db.volume:/var/lib/postgresql:Z
+Volume=%h/.config/patrimonio/postgresql.conf:/etc/patrimonio/postgresql.conf:ro,Z
+Volume=%h/.config/patrimonio/init-app.sql:/docker-entrypoint-initdb.d/10-patrimonio.sql:ro,Z
+Environment=POSTGRES_DB=patrimonio
+Environment="POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust"
+Secret=patrimonio-db-admin-password,type=env,target=POSTGRES_PASSWORD
+Secret=patrimonio-db-app-password,type=env,target=PATRIMONIO_DB_APP_PASSWORD
+Exec=postgres -c config_file=/etc/patrimonio/postgresql.conf
+HealthCmd=pg_isready -h 127.0.0.1 -U postgres -d patrimonio
+HealthInterval=5s
+HealthTimeout=3s
+HealthStartPeriod=30s
+PodmanArgs=--memory=512m
+
+[Service]
+MemoryMax=512M
+CPUQuota=50%
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=180
+ExecStartPost=/usr/bin/timeout 90 /usr/bin/podman wait --condition=healthy patrimonio-db
+
+[Install]
+WantedBy=default.target

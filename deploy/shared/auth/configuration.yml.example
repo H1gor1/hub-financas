@@ -1,0 +1,30 @@
+server:
+  address: tcp://127.0.0.1:9091/
+
+authentication_backend:
+  password_reset:
+    disable: true
+  file:
+    path: /config/users.yml
+
+access_control:
+  default_policy: deny
+  rules:
+    - domain: patrimonio.higorlino.dev
+      policy: two_factor
+
+session:
+  expiration: 1h
+  inactivity: 15m
+  remember_me: -1
+  cookies:
+    - domain: higorlino.dev
+      authelia_url: https://auth.higorlino.dev
+
+storage:
+  local:
+    path: /config/db.sqlite3
+
+notifier:
+  filesystem:
+    filename: /config/notifications.txt
