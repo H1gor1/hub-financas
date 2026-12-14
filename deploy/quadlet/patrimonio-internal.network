@@ -1,0 +1,4 @@
+[Network]
+NetworkName=patrimonio-internal
+Driver=bridge
+Internal=true

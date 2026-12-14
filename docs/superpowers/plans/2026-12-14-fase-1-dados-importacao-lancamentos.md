@@ -269,6 +269,25 @@ Regras: mesmo `key_hash` + mesmo `content_hash` → `Duplicate`; mesmo `key_hash
 
 ---
 
+### Task 8b: Saldo de contas como lançamentos (pedido do usuário, 14/12 18:45)
+
+**Files:** `src/services/balances.rs`, `src/http/handlers/account_balances.rs`, ajustes em `Accounts/Index.vue`.
+
+- Saldo da conta (dinheiro, sem ativo) = soma de `initial_balance + contribution + interest + dividend/jcp/fii_income creditados − withdrawal − fee ± balance_adjustment ± sell/buy liquidados na conta` — na fase 1: `initial_balance`, `contribution`, `withdrawal`, `balance_adjustment`.
+- "Informar saldo" na primeira vez cria `initial_balance`; depois, a tela oferece "Entrada", "Saída" e "Ajustar ao saldo real" (cria `balance_adjustment` com a diferença, positiva ou negativa). Nunca edita um número de saldo.
+- Testes: `first_balance_creates_initial_balance`, `setting_real_balance_creates_adjustment_with_difference`, `balance_is_sum_of_cash_transactions`.
+- Commit: `feat: saldo das contas como histórico de lançamentos`.
+
+---
+
+### Task 8c: Aplicar `docs/design.md` às telas existentes
+
+- Tokens de `docs/design.md` §6 em `resources/css/app.css` (topo `hero` preto, `data-theme` + `patrimonio-theme` no `localStorage` aplicado antes da primeira pintura), Inter variável, barra superior com cápsulas (Visão geral, Carteira, Lançamentos, Contas, Importar), botão de tema e olho (modo privacidade).
+- Grade AG Grid com as cores `canvas/ink/divider/row-hover`; listas e diálogos conforme §4; adaptação §5.
+- Commit: `style: painel segue o guia docs/design.md`.
+
+---
+
 ### Task 9: Tela Carteira e exportação CSV/XLSX
 
 **Files:** `src/http/controllers/portfolio.rs`, `src/services/export.rs` (`rust_xlsxwriter`), `resources/js/pages/Portfolio/Index.vue`.

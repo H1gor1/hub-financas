@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Patrimônio</title>
+        <script>
+            // Tema antes da primeira pintura (docs/design.md §1): escolha salva ou a do sistema.
+            (function () {
+                var saved = localStorage.getItem('patrimonio-theme');
+                var dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+                document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+            })();
+        </script>
+
+        {{ vite("resources/js/app.ts", "resources/js/pages/" ~ page.component ~ ".vue") }}
+        {{ inertia_head }}
+    </head>
+    <body class="antialiased">
+        {{ inertia }}
+    </body>
+</html>

@@ -1,0 +1,237 @@
+# Patrimônio
+
+Aplicativo pessoal para importar planilhas da B3, registrar lançamentos e acompanhar a carteira. Usa Laravel for Rust 0.3.0, PostgreSQL, Redis e Vue 3 com Inertia e Vite Plus.
+
+## Desenvolvimento local
+
+Com o PostgreSQL e o Redis de desenvolvimento disponíveis, copie `.env.example` para `.env` na primeira configuração e ajuste `DATABASE_URL` e `REDIS_URL` se usar outras portas. Defina `AUTH_PROXY_SECRET` com um segredo exclusivo da máquina, gerado com `openssl rand -hex 32`, e `AUTH_ALLOWED_USER` com um login local, como `dev`.
+
+```sh
+npm ci
+cargo run -- key:generate
+cargo run -- migrate
+npm run dev
+```
+
+Configure uma extensão de cabeçalhos no navegador com os valores de `AUTH_PROXY_SECRET` e `AUTH_ALLOWED_USER` do seu `.env`. Aplique a regra de envio de `X-Proxy-Secret` e `Remote-User` somente à origem `http://localhost:8090`, depois abra essa URL.
+
+Para consultar a carteira no terminal, defina as duas variáveis na sessão com os mesmos valores locais e use o comando abaixo. O middleware exige os dois cabeçalhos também em desenvolvimento. `/up` é público para verificações de saúde.
+
+```sh
+curl --fail --silent --show-error \
+    -H "X-Proxy-Secret: ${AUTH_PROXY_SECRET}" \
+    -H "Remote-User: ${AUTH_ALLOWED_USER}" \
+    http://localhost:8090/portfolio
+```
+
+## Deploy no Oracle Cloud Always Free
+
+### 1. VM, rede e Podman rootless
+
+Reaproveite a VM arm64 e o Caddy do host. Se precisar criar a VM, use `VM.Standard.A1.Flex` na região principal da tenancy, com Oracle Linux 9 arm64 elegível ao Always Free. Some os recursos já usados na conta e mantenha o total em **até 2 OCPUs, 12 GB de RAM e 200 GB de disco**, incluindo os volumes de boot. Para uma única VM, 50 GB de boot são suficientes para começar. Prossiga apenas se a tela de criação indicar elegibilidade Always Free dentro da cota disponível. Se faltar capacidade, aguarde. Use o disco da própria VM para os volumes Podman e mantenha cópias dos backups em um disco que você já usa. [Cotas Always Free da Oracle](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)
+
+No DNS, aponte os registros A de `patrimonio.higorlino.dev` e `auth.higorlino.dev` ao IPv4 público da VM. Na VCN, permita entrada TCP 80 e 443 na lista de segurança ou no NSG usado pela VM e restrinja SSH ao seu endereço ou rede de administração. No host, mantenha as regras existentes e adicione os serviços HTTP e HTTPS à zona ativa do firewalld, caso ainda faltem.
+
+```sh
+sudo dnf install -y git container-tools openssl
+sudo firewall-cmd --get-active-zones
+sudo firewall-cmd --permanent --zone=public --add-service=http --add-service=https
+sudo firewall-cmd --reload
+```
+
+Troque `public` pela zona da interface pública, se for diferente. Nenhuma porta interna do Patrimônio precisa de regra na OCI ou no firewalld.
+
+Execute os comandos `podman` e `systemctl --user` com a conta de deploy via SSH, sem `sudo`. Verifique as faixas de UIDs/GIDs subordinados e cgroups v2.
+
+```sh
+grep "^$(id -un):" /etc/subuid /etc/subgid
+podman info --format '{{.Host.CgroupsVersion}}'
+sudo loginctl enable-linger "$(id -un)"
+sudo systemctl edit user@.service
+```
+
+Adicione o drop-in abaixo para delegar o controlador de CPU e os demais controladores usados em rootless. Faça valer no próximo boot planejado caso a sessão de usuário já esteja ativa e ainda falte o controlador `cpu`. A verificação após o boot pode ser feita com `cat "/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers"`.
+
+```ini
+[Service]
+Delegate=cpu cpuset io memory pids
+```
+
+[Instalação no Oracle Linux](https://docs.oracle.com/en/learn/ol-podman-intro/index.html) · [Quadlets rootless](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html)
+
+### 2. Imagem, credenciais e configuração
+
+O GitHub Actions testa os PRs e monta a imagem em arm64. Um push em `main` publica `ghcr.io/h1gor1/patrimonio` com a tag do SHA completo e `latest`. No primeiro publish, ajuste a visibilidade do pacote para **Public** nas configurações do GHCR para permitir o pull anônimo. Registre o SHA da versão escolhida. [GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+
+```sh
+git clone https://github.com/H1gor1/hub-financas.git
+cd hub-financas
+release_sha=SUBSTITUA_PELO_SHA_COMPLETO_PUBLICADO
+git checkout --detach "$release_sha"
+image="ghcr.io/h1gor1/patrimonio:$release_sha"
+podman pull "$image"
+podman tag "$image" localhost/patrimonio:release
+```
+
+Crie as credenciais abaixo uma vez, em uma sessão sem rastreamento de comandos (`set +x`). O arquivo `.env` fica em `~/.config/patrimonio/` com acesso apenas ao usuário do serviço. Preserve-o e guarde as credenciais em um cofre para recuperação.
+
+```sh
+set +x
+umask 077
+install -d -m 700 ~/.config/patrimonio ~/.config/containers/systemd
+openssl rand -hex 32 | tr -d '\n' | podman secret create patrimonio-db-admin-password -
+db_password=$(openssl rand -hex 32)
+printf '%s' "$db_password" | podman secret create patrimonio-db-app-password -
+printf 'postgres://patrimonio_app:%s@patrimonio-db:5432/patrimonio' "$db_password" |
+    podman secret create patrimonio-database-url -
+unset db_password
+
+proxy_secret=$(openssl rand -hex 32)
+printf '%s' "$proxy_secret" | podman secret create patrimonio-auth-proxy -
+printf 'PATRIMONIO_PROXY_SECRET=%s\n' "$proxy_secret" |
+    sudo install -m 600 /dev/stdin /etc/caddy/patrimonio.env
+unset proxy_secret
+```
+
+Crie `~/.config/patrimonio/.env` com os valores abaixo. Em `APP_KEY`, informe `base64:` seguido do resultado de `openssl rand -base64 32`. Em `AUTH_ALLOWED_USER`, informe o login exato do Authelia. Ajuste domínio e nome de usuário nos serviços correspondentes se usar valores diferentes.
+
+```dotenv
+APP_NAME=Patrimônio
+APP_ENV=production
+APP_DEBUG=false
+APP_KEY=base64:SUBSTITUA_PELA_CHAVE_GERADA
+APP_URL=https://patrimonio.higorlino.dev
+SERVER_MAX_CONNECTIONS=512
+DB_CONNECTION=postgres
+REDIS_URL=redis://patrimonio-redis:6379
+QUEUE_CONNECTION=redis
+CACHE_STORE=redis
+SESSION_DRIVER=database
+SESSION_ENCRYPT=true
+SESSION_SECURE_COOKIE=true
+AUTH_ALLOWED_USER=SUBSTITUA_PELO_LOGIN
+LOG_CHANNEL=stderr
+LOG_LEVEL=info
+INERTIA_SSR=false
+```
+
+### 3. Instalação das unidades e migração
+
+Os volumes do PostgreSQL, Redis e storage são persistentes. Os serviços web, worker e agendador compartilham o volume de storage com rotulagem SELinux `:z`. O banco e o Redis só se conectam à rede interna. O PostgreSQL inicializa a role proprietária `patrimonio_app` no primeiro boot de um volume vazio.
+
+```sh
+install -m 644 deploy/quadlet/* ~/.config/containers/systemd/
+install -m 644 deploy/postgres/{postgresql.conf,init-app.sql} ~/.config/patrimonio/
+systemctl --user daemon-reload
+systemctl --user start patrimonio-db.service patrimonio-redis.service
+```
+
+Rode a migração com a imagem já baixada, antes de iniciar os serviços que usam o esquema. Use o mesmo comando em cada atualização.
+
+```sh
+podman run --rm --pull=never --no-healthcheck \
+    --network patrimonio-internal --memory=256m \
+    --env-file "$HOME/.config/patrimonio/.env" \
+    --secret patrimonio-database-url,type=env,target=DATABASE_URL \
+    --secret patrimonio-auth-proxy,type=env,target=AUTH_PROXY_SECRET \
+    "$image" migrate --force
+```
+
+Com a migração concluída, inicie os serviços da aplicação. Os Quadlets com `WantedBy=default.target` voltam no boot pelo user manager.
+
+```sh
+systemctl --user start patrimonio-web.service patrimonio-worker.service patrimonio-scheduler.service
+systemctl --user status patrimonio-{db,redis,web,worker,scheduler}.service
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8090/up
+podman stats --no-stream patrimonio-db patrimonio-redis patrimonio-web patrimonio-worker patrimonio-scheduler
+```
+
+O check local deve retornar `200`. Use `journalctl --user -u patrimonio-web.service -n 100` para investigar falhas no app e troque o nome da unidade para consultar outro serviço.
+
+### 4. Authelia compartilhado e Caddy existente
+
+Se o Authelia já estiver em `127.0.0.1:9091`, use o serviço atual e inclua uma regra `two_factor` para `patrimonio.higorlino.dev` antes de regras abrangentes. Preserve as demais regras. O cookie de sessão deve cobrir os dois hosts, e `auth.higorlino.dev` deve apontar para o portal existente.
+
+Para uma instalação nova do Authelia compartilhado, use os exemplos em `deploy/shared/auth/`. O serviço opcional usa SQLite e bind apenas em loopback. Reserve a porta 9091 para ele.
+
+```sh
+install -d -m 700 ~/.config/patrimonio/auth
+install -m 600 deploy/shared/auth/configuration.yml.example ~/.config/patrimonio/auth/configuration.yml
+install -m 600 deploy/shared/auth/users.yml.example ~/.config/patrimonio/auth/users.yml
+openssl rand -hex 32 | tr -d '\n' | podman secret create patrimonio-authelia-session -
+openssl rand -hex 32 | tr -d '\n' | podman secret create patrimonio-authelia-storage -
+podman run --rm -it --network none docker.io/authelia/authelia:4.39.28 \
+    authelia crypto hash generate argon2
+```
+
+Edite `users.yml` com o login, o hash fornecido pelo comando e o e-mail. Guarde a chave de criptografia do SQLite e uma cópia protegida da configuração. O notificador local grava os links de cadastro de TOTP em `~/.config/patrimonio/auth/notifications.txt`. Trate esse arquivo como segredo.
+
+```sh
+install -m 644 deploy/shared/auth/patrimonio-authelia.container ~/.config/containers/systemd/
+systemctl --user daemon-reload
+systemctl --user start patrimonio-authelia.service
+```
+
+No Caddy existente, copie `deploy/caddy/patrimonio.caddy` para `/etc/caddy/sites/`. Se `auth.higorlino.dev` já tiver um bloco ativo, copie apenas o bloco do Patrimônio. Inclua `import /etc/caddy/sites/*.caddy` no nível principal do Caddyfile apenas se ainda faltar essa linha.
+
+```sh
+sudo install -d -m 755 /etc/caddy/sites
+sudoedit /etc/caddy/sites/patrimonio.caddy
+sudoedit /etc/caddy/Caddyfile
+sudo systemctl edit caddy
+```
+
+Inclua o drop-in abaixo. Em hosts com SELinux em que o Caddy roda no domínio `httpd_t`, use `sudo setsebool -P httpd_can_network_connect 1` para permitir a conexão com os upstreams em loopback. Mantenha o SELinux ativo.
+
+```ini
+[Service]
+EnvironmentFile=/etc/caddy/patrimonio.env
+```
+
+```sh
+sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo systemctl daemon-reload
+```
+
+Na primeira inclusão ou troca do segredo, programe `sudo systemctl restart caddy` em uma janela de manutenção para o processo ler o `EnvironmentFile`. Nas mudanças seguintes apenas no Caddyfile, valide e aplique com `sudo systemctl reload caddy`.
+
+Abra `https://patrimonio.higorlino.dev` em uma janela anônima. Confirme o redirecionamento ao Authelia, o pedido de segundo fator e o acesso com o usuário configurado. O Caddy remove os cabeçalhos de identidade recebidos do cliente antes de consultar o Authelia e injeta o segredo no proxy para o app. [Integração Authelia e Caddy](https://www.authelia.com/integration/proxies/caddy/) · [Caddy `forward_auth`](https://caddyserver.com/docs/caddyfile/directives/forward_auth)
+
+### 5. Backup do PostgreSQL
+
+Execute diariamente e antes de uma atualização. O formato custom do PostgreSQL é compactado e permite inspeção com `pg_restore --list`. O fluxo usa permissões privadas e só publica o arquivo final após o dump e a validação do catálogo.
+
+```sh
+(
+    set -eu
+    umask 077
+    backup_dir="$HOME/patrimonio-backups"
+    mkdir -p "$backup_dir"
+    tmp_dump=$(mktemp "$backup_dir/.patrimonio-XXXXXXXX")
+    trap 'rm -f "$tmp_dump"' EXIT
+    podman exec patrimonio-db pg_dump -U postgres -d patrimonio -Fc > "$tmp_dump"
+    podman exec -i patrimonio-db pg_restore --list < "$tmp_dump" > /dev/null
+    mv "$tmp_dump" "$backup_dir/patrimonio-$(date -u +%Y%m%dT%H%M%SZ).dump"
+)
+```
+
+Mantenha espaço livre no disco e rotacione os dumps após confirmar uma cópia criptografada fora da VM em um disco que você já usa. Para testar a restauração, escolha um dump e use um banco temporário com nome diferente. `--single-transaction` evita uma restauração parcial se houver erro.
+
+```sh
+dump="$HOME/patrimonio-backups/SUBSTITUA_PELO_ARQUIVO.dump"
+podman exec patrimonio-db createdb -U postgres -O patrimonio_app patrimonio_restore
+podman exec -i patrimonio-db pg_restore -U postgres --single-transaction \
+    -d patrimonio_restore < "$dump"
+podman exec patrimonio-db psql -U postgres -d patrimonio_restore -c 'SELECT count(*) FROM migrations;'
+```
+
+Para restaurar em produção, pare web, worker e agendador e restaure em um banco vazio com a role `patrimonio_app` já criada. Aponte o segredo da URL para o banco restaurado antes de voltar a servir tráfego. Preserve as credenciais e, se houver arquivos locais da aplicação, faça backup também de `patrimonio-storage`. [pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html) · [pg_restore](https://www.postgresql.org/docs/18/app-pgrestore.html)
+
+### 6. Atualização e reversão
+
+1. Registre o SHA em uso. Selecione o novo SHA do workflow verde e baixe a imagem com `podman pull` conforme o passo 2. Confira se a arquitetura é `arm64` com `podman image inspect --format '{{.Architecture}}' "$image"`.
+2. Pare os gravadores com `systemctl --user stop patrimonio-web.service patrimonio-worker.service patrimonio-scheduler.service`. Faça o backup do passo 5. O banco e o Redis devem continuar disponíveis.
+3. Execute a migração do passo 3 usando `$image` com o novo SHA. Se as unidades ou a configuração versionada mudaram, instale os arquivos da nova revisão e rode `systemctl --user daemon-reload`.
+4. Só após a migração bem-sucedida, execute `podman tag "$image" localhost/patrimonio:release`. Inicie as três unidades do app e confira o healthcheck e o acesso por HTTPS.
+
+Se precisar voltar ao binário anterior e o esquema ainda for compatível, pare as três unidades do app, aplique a tag local à imagem do SHA anterior e inicie as unidades. Se o esquema mudou de forma incompatível, use o backup pré-migração e restaure em um banco vazio antes de subir o binário anterior. Se precisar desativar o deploy, retire apenas o bloco do Patrimônio do Caddy, valide e recarregue. Pare e retire os cinco Quadlets do app, banco e Redis do diretório do systemd de usuário e rode `daemon-reload`. Preserve os volumes para recuperação e mantenha o Authelia caso atenda outros sites.

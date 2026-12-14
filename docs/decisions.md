@@ -1,0 +1,160 @@
+# Decisões
+
+Registro curto de decisões de detalhe (as grandes estão em `docs/superpowers/specs/`).
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | Identificadores de código e enums do banco em inglês (`buy`, `sell`…); interface em pt-BR. | Padrão do ecossistema Rust/Laravel; tradução fica só na camada de apresentação. |
+| 14/12/2026 | Regras de negócio em crates puros (`crates/domain`, `crates/importers`), sem banco nem rede. | Testes rápidos e o app Laravel for Rust fica só como orquestração (como Actions/Services no Laravel PHP). |
+| 14/12/2026 | `Position` guarda custo total, não preço médio. | O PM é sempre `custo / qtd`; evita acumular arredondamento a cada evento. |
+| 14/12/2026 | Hash de importação = chave (data, tipo, produto, entrada/saída, nº da ocorrência) + conteúdo (qtd, preço, valor). | Distingue linha duplicada, alterada e duas operações idênticas legítimas no mesmo dia. |
+| 14/12/2026 | Abas desconhecidas da Posição B3 são listadas em `ignored_sheets`. | Nada é descartado em silêncio. |
+| 14/12/2026 | Fixtures de teste geradas em código (`rust_xlsxwriter`), nenhum .xlsx no repo. | Repo público; planilhas reais estão no `.gitignore`. |
+| 14/12/2026 | App gerado com `laravel new patrimonio --rust` (CLI 0.5.5); a raiz é o pacote `patrimonio` (lib `app`) e também o workspace com `crates/*`. `laravel-rust = "=0.3.0"`. | Versão exata porque o framework é beta 0.x. Feature `sqs` removida (não usamos AWS). |
+| 14/12/2026 | React do starter trocado por Vue 3 (`@inertiajs/vue3`, `@vitejs/plugin-vue`, `vue-tsc`). Root view chama `vite("resources/js/app.ts", "resources/js/pages/" ~ page.component ~ ".vue")`, sem `vite_react_refresh()`. | O framework só documenta React, mas o helper `vite()` aceita qualquer entrada, o plugin `@inertiajs/vite` resolve `.vue` e `assert_inertia().component()` procura `.tsx` **ou** `.vue`. Verificado com teste e no navegador. |
+| 14/12/2026 | O `Decimal` do framework (`laravel::numeric::Decimal`, sobre `BigDecimal`) é usado nos models; os crates puros usam `rust_decimal`. A conversão é feita na fronteira (app) via texto. | Crates de domínio continuam sem depender do framework; a conversão por string não perde dígitos. |
+| 14/12/2026 | Dev local: Postgres em `127.0.0.1:55432` (`patrimonio-dev-db`, banco `patrimonio` e `patrimonio_test`) e Redis em `127.0.0.1:56379` (`patrimonio-dev-redis`), via Podman. Testes leem `.env.testing` (fora do Git). | Portas altas para não colidir com nada da máquina; nomes com prefixo `patrimonio`. |
+
+## Nomes reais da API do Laravel for Rust 0.3.0 (usados nas Tasks 5–11)
+
+Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs` (com `CARGO_HOME` apontando para onde o crate foi baixado).
+
+| Conceito (Laravel PHP) | Laravel for Rust 0.3.0 | Onde |
+|---|---|---|
+| `bootstrap/app.php` | `Application::configure()` com `.with_migrations`, `.with_auth`, `.with_routing(.web/.api/.health("/up"))`, `.with_middleware` | `src/app.rs` |
+| `routes/web.php` | `pub fn routes(route: &mut Router)` + `route.get("/", handler)` | `src/routes/web.rs` |
+| Controller | funções `async fn` em `src/http/handlers/<recurso>.rs` (`index`, `show`, `store`…) | `src/http/handlers/` |
+| `Inertia::render` | `inertia::render("Home", props! { chave => valor })` → `Page` | handlers |
+| `HandleInertiaRequests` | `impl inertia::Middleware` (`share`, `error_page`) | `src/http/middleware/` |
+| Middleware | `#[middleware] async fn x(request: Request, next: Next) -> Response` | `src/http/middleware/mod.rs` |
+| Migration | arquivo `database/migrations/AAAA_MM_DD_HHMMSS_nome.rs` com `pub async fn migrate(tx: &mut Transaction<'_>)`; `tx.schema().create(...)`; SQL bruto com `db::query!` (triggers) | `database/migrations/` |
+| Eloquent model | `#[model] pub struct X { ... }`; factory `#[factory(X)]` no mesmo arquivo | `src/models/` |
+| Decimal | `laravel::numeric::Decimal` ↔ `NUMERIC` | models |
+| Job | `#[derive(Queueable)]` + `#[job]` | `src/jobs/` |
+| Scheduler | `#[schedule::tasks] fn schedule(schedule: &mut Schedule)` | `src/console/mod.rs` |
+| Seeder | `#[seeder(default)] pub async fn database()` | `database/seeders/mod.rs` |
+| Teste HTTP | `#[laravel::test] async fn t(app: Application)` + `app.get("/").await.assert_ok().assert_inertia().component("Home")` | `tests/` |
+| Comandos | `cargo run -- migrate`, `cargo run -- key:generate`, `cargo run -- queue:work`, `laravel route:list` | — |
+
+## Fase 1 — Task 5 (modelo de dados)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | `locked_fields` é `jsonb` (array de nomes de coluna), não `text[]`. | O schema builder e os models do framework suportam JSON nativamente (`Json<Vec<String>>`); `text[]` exigiria SQL bruto e tipo customizado. |
+| 14/12/2026 | Timestamps são `timestamp without time zone` gravados em UTC (padrão do framework), não `timestamptz`. | É o que `table.timestamps()` gera; o framework sempre grava e lê em UTC. Datas de negócio continuam `date`. |
+| 14/12/2026 | Auditoria por um único trigger genérico `audit_row_change()` (compara `to_jsonb(OLD)` × `to_jsonb(NEW)`), ligado por `schema::audit(tx, "tabela")`. Ator/origem via `audit::set_actor(tx, ...)` (`set_config(..., true)`, vale só na transação). Sem ator: `system`. | Nenhuma escrita escapa, nem SQL direto. `updated_at` não gera linha. Exclusão lógica vira ação `soft_delete`; desfazer vira `restore`. |
+| 14/12/2026 | `positions_daily` guarda uma linha por data **com evento**, não por dia corrido; `account_id` nulo = consolidado no CPF. | Mesma informação com muito menos linhas; o gráfico preenche os dias sem evento com a última posição. |
+| 14/12/2026 | Colunas comuns de tabela editável (`origin`, `manually_edited`, `locked_fields`, `deleted_at`, timestamps) vêm de `schema::editable_columns(table)`. | Uma regra, um lugar (como um trait de migration no Laravel PHP). |
+| 14/12/2026 | Seeder `demo` cria 1 instituição, 1 conta, 1 ativo (`EXMP3`) e 2 compras fictícias; usa `first_or_create`, então pode rodar de novo sem duplicar. | Dados de exemplo sem nada real (repo público). |
+
+## Fase 1 — Task 6 (cadastros e grade)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | Handlers em `src/http/handlers/` (não `controllers/`, como dizia o plano). | É a convenção do framework; o plano foi escrito antes do spike. |
+| 14/12/2026 | Exclusão lógica feita à mão (`deleted_at` + filtro `deleted_at.is_null()`). | O Laravel for Rust 0.3.0 não tem `SoftDeletes`. |
+| 14/12/2026 | Edição pela grade = `PATCH` só com o campo alterado (`Sometimes<T>`); o handler acrescenta o campo a `locked_fields` e marca `manually_edited` (`actions::manual_edit::lock`). | Uma regra só para "manual vence a importação". |
+| 14/12/2026 | Ator da auditoria vem de `http::actor::Actor`, preenchido pelo middleware do Authelia da Task 10. | As rotas protegidas exigem os cabeçalhos do proxy também em desenvolvimento e nos testes. |
+| 14/12/2026 | Testes de frontend com o Vitest embutido no `vite-plus` (`npm test` → `vp test run`, import de `vite-plus/test`). | Instalar outro `vitest` conflita com a versão do `vite-plus`. |
+| 14/12/2026 | AG Grid Community 37 com `themeQuartz.withParams` ligado às variáveis CSS do app. | Segue claro/escuro sem JS e não fica com a cara padrão. |
+
+## Fase 1 — Task 7 (lançamentos e recálculo)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | `domain::ledger::Book` guarda a posição consolidada no CPF e a quantidade por conta; venda é validada contra a conta onde ocorreu. | Regra da Receita (PM no CPF) sem perder onde o ativo está. Testável sem banco. |
+| 14/12/2026 | Saldo inicial / ajuste de posição numa conta retiram o saldo antigo da conta **ao PM do CPF** e põem o novo saldo ao PM informado. | Coerente com venda (não muda o PM do que fica). |
+| 14/12/2026 | `RecalculatePositions { asset_id }` recalcula o histórico inteiro do ativo (sem o campo `from` do plano). | Carteira pessoal tem poucos lançamentos por ativo; recálculo total é simples e sem bugs de estado parcial. Otimizar só se ficar lento. |
+| 14/12/2026 | Lançamento inválido (ex.: venda > posição) para o recálculo naquele ponto, grava a posição até ali, preenche `assets.ledger_error` e o job termina `succeeded` com `error` preenchido em `job_runs`. Erro de banco marca `failed`. | Erro de dado é visível e não fica tentando de novo; erro de infraestrutura vai para retry. |
+| 14/12/2026 | Conta, ativo e tipo de um lançamento não são editáveis na grade (exclua e lance de novo). | Mudar o ativo exigiria recalcular dois ativos; raro e propenso a erro. |
+| 14/12/2026 | Grade aceita número digitado no jeito brasileiro ("1.234,56", "R$ 10,5") via `parseDecimalBR`. | Teclado numérico pt-BR. |
+
+## Fase 1 — Task 8 (importação B3)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | **A conta é escolhida no upload da Movimentação** (`import_batches.account_id`). | A planilha da B3 traz a instituição, mas não a conta do sistema; adivinhar pelo nome erraria quando há duas contas na mesma corretora. |
+| 14/12/2026 | **Três passos: prévia → confirmar → revisão.** A prévia só grava `import_batches`/`import_rows`; nenhum lançamento muda antes do "Confirmar". | O usuário vê o que vai acontecer (novas, alteradas, já importadas, editadas à mão, para revisar) antes de qualquer gravação. |
+| 14/12/2026 | **Idempotência por `key_hash` (data, tipo, produto, entrada/saída + nº da ocorrência) e `content_hash` (quantidade, preço, valor).** Mesmo key + mesmo conteúdo = "já importada"; mesmo key + conteúdo diferente = "alterada". Duas linhas idênticas no mesmo arquivo viram dois lançamentos (a ocorrência entra na chave). | Reimportar o mesmo arquivo não duplica nada, e correção de nota pela corretora atualiza o lançamento em vez de criar outro. |
+| 14/12/2026 | **Campo editado à mão (`locked_fields`) nunca é sobrescrito pela importação**; os outros campos da mesma linha recebem o valor novo. | Regra da especificação: edição manual vence a planilha. |
+| 14/12/2026 | **Lançamento apagado à mão não é recriado** ao reimportar (a busca pelo `key_hash` inclui os excluídos). | Se o usuário apagou, foi de propósito. |
+| 14/12/2026 | **Tipo desconhecido (ex.: "Leilão de Fração") e grupamento vão para a fila de revisão**; o usuário escolhe o tipo (e o ativo, se quiser) ou ignora. | Nunca descartar linha em silêncio nem adivinhar fator de grupamento. |
+| 14/12/2026 | **"Desdobro" sem fator vira bonificação a custo zero** das ações recebidas (a planilha traz a quantidade creditada, não a proporção). | Mesmo efeito na quantidade e no custo total; o preço médio cai como num desdobramento. |
+| 14/12/2026 | **A Posição B3 só informa divergência** (quantidade da B3 × calculada pelos lançamentos), nunca corrige. A data da foto é o dia de hoje em São Paulo. | A fonte da verdade são os lançamentos; a planilha de posição não traz data. |
+| 14/12/2026 | **Ativo novo criado pela importação recebe classe pelo sufixo do código** (11 → FII, 32–39 → BDR, 3–8 → ação). | Bom o bastante para a B3; a classe é editável na tela de ativos. |
+
+## Fase 1 — Task 8b (saldo das contas)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | **Sinais dos lançamentos de dinheiro:** `initial_balance`, `contribution` e `withdrawal` guardam o valor positivo (a saída é subtraída pelo tipo); `balance_adjustment` guarda a diferença já com sinal. | O usuário digita sempre valores positivos em "Entrada" e "Saída"; o ajuste pode ir para os dois lados. |
+| 14/12/2026 | **Saldo é calculado em SQL (`SUM` agrupado por conta)** em `services/balances.rs`, considerando só lançamentos sem ativo e não excluídos. | Uma consulta para todas as contas da tela; nada de coluna de saldo para ficar dessincronizada. |
+| 14/12/2026 | **"Informar saldo real" igual ao calculado não cria lançamento.** | Evita ajustes de R$ 0,00 no histórico. |
+| 14/12/2026 | **Rota `POST /accounts/{account}/balance` como sub-recurso** (`handlers/account_balances.rs`). | Convenção do projeto: operação fora do CRUD vira sub-recurso, não verbo extra no handler de contas. |
+
+## Fase 1 — Task 8c (visual do docs/design.md)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | **Inter variável servida pelo próprio app** (`@fontsource-variable/inter`, licença OFL), não pelo Google Fonts. | Nada sai do servidor para terceiros ao abrir o painel; funciona sem internet. |
+| 14/12/2026 | **Tema aplicado por `<script>` inline em `app.html`** antes da primeira pintura; troca e acompanhamento do sistema em `lib/theme.ts`. | Sem "piscar" claro → escuro ao carregar (§1 do guia). |
+| 14/12/2026 | **Olho (modo privacidade) salvo em `localStorage` (`patrimonio-hide-values`)** e aplicado pelo `money()` de `lib/privacy.ts`. Com o olho fechado, células de dinheiro da grade não editam. | Editar mostraria o número real; esconder precisa valer em toda tela e sobreviver ao recarregar. |
+| 14/12/2026 | **Grades de edição (AG Grid) mantêm linhas compactas**, com as cores do guia; as linhas de 84 px do guia ficam para as listas de leitura (Carteira, importações). | A grade é ferramenta de planilha: linhas altas esconderiam metade dos dados. |
+| 14/12/2026 | **Grade com até 12 linhas cresce com o conteúdo; acima disso, altura fixa com rolagem.** | Evita o vazio grande abaixo de tabelas pequenas. |
+| 14/12/2026 | **Sem sino nem avatar na barra superior** por enquanto (uso pessoal, sem notificações ainda). Ficam tema e olho. | Não desenhar controles que não fazem nada. |
+
+## Fase 1 — Task 9 (carteira e exportação)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | **Carteira lê a última linha consolidada de `positions_daily` (conta nula) e o último fechamento da Posição B3 pelo código.** Uma consulta só, com `DISTINCT ON`. | O preço médio vale no CPF; cotação automática só chega na fase 2. |
+| 14/12/2026 | **Ativo sem preço aparece na lista, mas fica fora do valor e do resultado do topo**; o custo dele é mostrado à parte ("Fora da conta"). | Somar custo como se fosse valor inventaria um resultado zero. |
+| 14/12/2026 | **A carteira usa a grade (só leitura), não as linhas de 84 px.** | São 12 colunas; o plano pede primeira coluna fixa e rolagem horizontal no celular. |
+| 14/12/2026 | **CSV com BOM UTF-8, `;`, vírgula decimal, sem separador de milhar e datas dd/mm/aaaa; resultado % em pontos percentuais.** | É o que o Excel em pt-BR abre direto, com acentos corretos. |
+| 14/12/2026 | **XLSX com números e datas como células numéricas** (formatos `R$`, `0,00%`, `dd/mm/aaaa`); `%` guardado como fração. | Somas, filtros e gráficos funcionam sem converter texto. |
+| 14/12/2026 | **Rotas `GET /portfolio/export.csv` e `.xlsx` num sub-recurso `portfolio_exports`.** | Mantém `portfolio` só com `index`, como pede o AGENTS.md. |
+| 14/12/2026 | **Modo privado mascara montantes e quantidades, mas não percentuais.** | Percentual não revela quanto dinheiro há. |
+| 14/12/2026 | **"Carteira" vira a primeira aba e o destino da marca.** Sem gráfico de evolução por enquanto. | Ainda não há histórico de preços para desenhar a curva (fase 2). |
+
+## Fase 1 — Task 10 (Authelia)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | Middleware global antes da sessão e do CSRF. Só GET e HEAD em `/up` são públicos. Removida a rota de exemplo `/api/version`. | Toda rota nova já exige o proxy. A verificação de saúde funciona mesmo sem credenciais configuradas. |
+| 14/12/2026 | O proxy deve substituir `X-Proxy-Secret` e `Remote-User`. O app exige um único valor por header, recusa configuração vazia e compara os hashes SHA-256 do segredo em tempo constante com `subtle`. | Evita ambiguidade nos headers e mantém o tamanho da comparação fixo. |
+| 14/12/2026 | O middleware remove o segredo antes de chamar o handler e registra o usuário autorizado como `Actor`. Testes HTTP usam `via_proxy` com credenciais fictícias. | A auditoria recebe o usuário do Authelia. A mesma checagem vale em desenvolvimento, testes e produção. |
+
+## Fase 1 — Task 11 (deploy)
+
+| Decisão | Motivo |
+|---|---|
+| CI em `ubuntu-24.04-arm`. PRs testam e montam a imagem. Push em `main` publica as tags SHA e `latest` no GHCR com `GITHUB_TOKEN`. | O runner arm64 padrão é oferecido a repositórios públicos. O servidor baixa a versão testada pelo SHA, sem compiladores ou Node. |
+| Mantemos o caminho `.github/workflows/ci.yml` e rodamos `npm test`. | Substitui o CI do starter e usa o Vitest fornecido pelo Vite Plus. |
+| Runtime Debian slim com UID 10001, assets Vite e Inertia sem SSR. A imagem publicada usa media types Docker e o Quadlet web também declara o check em `/up`. | O Podman em formato OCI padrão descarta o metadado `HEALTHCHECK` do Containerfile. O web fica sondável independentemente do formato usado na build local. |
+| As três unidades do app usam `localhost/patrimonio:release`, apontada manualmente para o SHA do GHCR após migração. | A mesma imagem atende web, worker e agendador. A tag local preserva a versão selecionada nos reboots e permite controlar a atualização do esquema. |
+| Web, worker e agendador usam as redes interna e de saída. PostgreSQL e Redis usam só a interna. O web publica em `127.0.0.1:8090`. | O Caddy é o ponto de entrada HTTPS. O banco e o Redis ficam acessíveis aos serviços da aplicação pela rede do Podman. |
+| PostgreSQL usa role proprietária sem superusuário e credenciais separadas para administração e aplicação. Cache e fila usam Redis em bases lógicas distintas. | A migração pode alterar o esquema com a mesma role usada pelo app. O cache pode ser esvaziado sem apagar jobs. |
+| O storage compartilhado entre os três processos do app usa `:z`; montagens exclusivas usam `:Z`. | Um rótulo SELinux privado no volume compartilhado impediria o acesso pelos outros serviços. |
+| O Authelia compartilhado é reutilizado. O Quadlet opcional segue o prefixo `patrimonio-` e escuta no loopback da rede do host. O Caddy recebe o segredo por `EnvironmentFile`. | O app tem a única porta publicada pelos Quadlets e o Caddy mantém a integração com o portal compartilhado. |
+| Backup lógico em arquivo privado, com cópia criptografada fora da VM e restauração em banco separado. | Usa o disco existente e permite recuperação sem provisionar armazenamento adicional. |
+| O Laravel confia no proxy que abriu a conexão com `trust_proxies(["*"])`. | A publicação em loopback atrás de um único Caddy mantém a porta interna e leva em conta o gateway variável do Podman. O app recebe o IP do cliente e o esquema HTTPS encaminhados pelo Caddy. |
+| O agendador fica preparado para a próxima fase, com a lista de tarefas vazia. | O comando demonstrativo do starter foi removido junto com seu agendamento. |
+| O desenvolvimento usa credenciais locais e os mesmos dois cabeçalhos obrigatórios de produção. O exemplo de ambiente omite as integrações externas sem uso do starter. | A documentação local segue a autenticação da Task 10 e apresenta as variáveis relevantes para rodar o projeto. |
+
+## Fase 1 — revisão final
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | Lançamentos de caixa exigem valor na criação e não aceitam apagar o valor na grade. A soma de valores nulos antigos retorna zero. | O saldo inicial de um ativo continua usando quantidade e preço. Um registro incompleto de caixa não impede abrir as contas. |
+| 14/12/2026 | Na Movimentação B3, o app grava `SHA-256(account_id + ":" + key_hash da linha)`. O aviso de arquivo repetido também considera a conta. | Corretoras diferentes podem ter movimentos idênticos. A fórmula muda a identidade das linhas antigas, sem conversão de dados de desenvolvimento antes da primeira implantação. |
+| 14/12/2026 | Confirmações e resoluções da fila usam o mesmo bloqueio transacional do PostgreSQL. A confirmação reclassifica cada linha e atualiza as contagens. Cada chave pode ter uma única revisão pendente. | Duas prévias podem ter sido geradas antes de existir um lançamento. Se duas pendências antigas forem resolvidas, ambas apontam para o mesmo lançamento. |
+| 14/12/2026 | O domínio e os formulários rejeitam quantidades, preços e custos negativos. Saldo de posição e custo de bonificação aceitam zero. | Permite zerar uma posição e receber bonificação sem custo, preservando o cálculo do preço médio. |
+| 14/12/2026 | Movimentação nova restaura o ativo excluído com o mesmo código. A conferência de Posição soma quantidades por código em maiúsculas e considera apenas ativos não excluídos. | O código é único e as quantidades da B3 podem estar distribuídas entre várias corretoras. |
+| 14/12/2026 | Após a autenticação, `/` redireciona para `/portfolio`. | A carteira é a tela inicial e reúne a navegação do painel. |
+
+## Pedidos do usuário em 14/12/2026 (18:45)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | **`docs/design.md` é a base visual do painel** (topo preto, Inter, cápsulas, tema claro/escuro por `data-theme` salvo em `patrimonio-theme`, listas sem cartões, olho que oculta valores). Nome do produto continua "Patrimônio". Substitui as regras visuais da especificação onde conflitam: o guia usa violeta (`#696BFF`) como cor de marca e gradiente no preenchimento do gráfico principal. | Pedido explícito do usuário, posterior à especificação. |
+| 14/12/2026 | **Saldo de conta é sempre derivado de lançamentos, nunca um número sobrescrito.** O primeiro valor informado vira `initial_balance`; cada mudança depois vira um lançamento novo: `contribution` (entrou), `withdrawal` (saiu) ou, no botão "ajustar ao saldo real", `balance_adjustment` com a diferença. O saldo exibido = soma dos lançamentos sem ativo da conta. | Histórico completo do dinheiro em cada banco; base para lançar compras no cartão no futuro (novo tipo `expense` quando chegar a hora). |

@@ -1,0 +1,38 @@
+# Build
+/target
+/node_modules
+/public/build
+/public/hot
+/bootstrap/ssr
+/.vite
+/.cargo-home
+/.cargo/config.local.toml
+
+# Segredos e ambiente local (repo público: nada disso vai pro Git)
+.env
+.env.*
+!.env.example
+*.local.*
+
+# Dados pessoais: planilhas reais, dumps e uploads nunca entram no repositório
+/storage/imports
+/storage/framework/sessions/
+*.xlsx
+*.xls
+*.ZIP
+*.zip
+*.sql.gz
+*.dump
+*.backup
+*.dump.age
+
+# Ferramentas
+/.superpowers
+/.codex
+/.cursor/
+/.nova
+/.zed
+*.log
+.DS_Store
+Thumbs.db
+/.playwright-mcp
