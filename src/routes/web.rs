@@ -1,11 +1,11 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    account_balances, accounts, assets, home, imports, institutions, portfolio, portfolio_exports, transactions,
+    account_balances, accounts, assets, imports, institutions, portfolio, portfolio_exports, transactions,
 };
 
 pub fn routes(route: &mut Router) {
-    route.get("/", home::show);
+    route.redirect("/", "/portfolio");
 
     route.post("/institutions", institutions::store);
     route.patch("/institutions/{institution}", institutions::update);

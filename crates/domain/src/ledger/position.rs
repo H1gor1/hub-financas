@@ -17,11 +17,22 @@ pub enum LedgerError {
     SellExceedsPosition { held: Decimal, sold: Decimal },
     #[error("{0} precisa ser maior que zero")]
     NonPositive(&'static str),
+    #[error("{0} não pode ser negativo")]
+    Negative(&'static str),
 }
 
 impl Position {
     pub fn empty() -> Self {
         Self::default()
+    }
+
+    pub(super) fn from_balance(qty: Decimal, avg_price: Decimal) -> Result<Self, LedgerError> {
+        non_negative(qty, "quantidade")?;
+        non_negative(avg_price, "preço médio")?;
+        Ok(Self {
+            qty,
+            total_cost: qty * avg_price,
+        })
     }
 
     pub fn avg_price(&self) -> Decimal {
@@ -40,6 +51,7 @@ pub fn apply(pos: &Position, ev: &LedgerEvent) -> Result<(Position, Option<Reali
         LedgerEvent::Buy { qty, unit_price, fees } => {
             positive(qty, "quantidade")?;
             positive(unit_price, "preço")?;
+            non_negative(fees, "custos")?;
             let next = Position {
                 qty: pos.qty + qty,
                 total_cost: pos.total_cost + qty * unit_price + fees,
@@ -49,6 +61,7 @@ pub fn apply(pos: &Position, ev: &LedgerEvent) -> Result<(Position, Option<Reali
         LedgerEvent::Sell { qty, unit_price, fees } => {
             positive(qty, "quantidade")?;
             positive(unit_price, "preço")?;
+            non_negative(fees, "custos")?;
             if qty > pos.qty {
                 return Err(LedgerError::SellExceedsPosition {
                     held: pos.qty,
@@ -88,6 +101,7 @@ pub fn apply(pos: &Position, ev: &LedgerEvent) -> Result<(Position, Option<Reali
             ))
         }
         LedgerEvent::Bonus { qty, unit_cost } => {
+            non_negative(unit_cost, "custo unitário")?;
             positive(qty, "quantidade")?;
             Ok((
                 Position {
@@ -97,14 +111,15 @@ pub fn apply(pos: &Position, ev: &LedgerEvent) -> Result<(Position, Option<Reali
                 None,
             ))
         }
-        LedgerEvent::SetPosition { qty, avg_price } => Ok((
-            Position {
-                qty,
-                total_cost: qty * avg_price,
-            },
-            None,
-        )),
+        LedgerEvent::SetPosition { qty, avg_price } => Ok((Position::from_balance(qty, avg_price)?, None)),
     }
+}
+
+fn non_negative(value: Decimal, field: &'static str) -> Result<(), LedgerError> {
+    if value < Decimal::ZERO {
+        return Err(LedgerError::Negative(field));
+    }
+    Ok(())
 }
 
 fn positive(value: Decimal, field: &'static str) -> Result<(), LedgerError> {

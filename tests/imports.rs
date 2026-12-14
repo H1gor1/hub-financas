@@ -1,13 +1,13 @@
 //! Importação da B3 via HTTP: prévia → confirmar → revisão. Planilhas fictícias geradas em memória.
 
 use app::models::{
-    Account, AccountKind, ImportBatch, ImportRow, Institution, InstitutionKind, Origin, ReviewStatus, RowAction,
-    Transaction,
+    Account, AccountKind, Asset, AssetClass, ImportBatch, ImportRow, Institution, InstitutionKind, Origin,
+    ReviewStatus, RowAction, Transaction,
 };
 use app::services::import::divergence;
 use app::testing::via_proxy;
 use laravel::http::client::Attachment;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use rust_xlsxwriter::Workbook;
 
@@ -146,6 +146,113 @@ async fn position_import_reports_divergence(app: Application) {
         .assert_inertia()
         .component("Imports/Preview")
         .has("divergences");
+}
+
+#[laravel::test]
+async fn movement_identity_and_file_warning_are_scoped_to_the_account(app: Application) {
+    let a = account().await;
+    let b = account().await;
+    let file = movements(&[buy("02/01/2026", 100.0, 10.0)]);
+    let first = upload_movements(&app, &file, a.id).await;
+    confirm(&app, &first).await;
+
+    let second = upload_movements(&app, &file, b.id).await;
+    assert_eq!(second.summary["already_confirmed"], false);
+    assert_eq!(rows(&second).await[0].action, RowAction::New);
+    confirm(&app, &second).await;
+    let correction = upload_movements(&app, &movements(&[buy("02/01/2026", 100.0, 12.0)]), b.id).await;
+    confirm(&app, &correction).await;
+
+    let entries = Transaction::query().order_by(Transaction::id).get().await.unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].account_id, a.id);
+    assert_eq!(number(&entries[0].unit_price), Some(10.into()));
+    assert_eq!(entries[1].account_id, b.id);
+    assert_eq!(number(&entries[1].unit_price), Some(12.into()));
+}
+
+#[laravel::test]
+async fn confirmation_rechecks_overlapping_previews(app: Application) {
+    let account = account().await;
+    let file = movements(&[buy("02/01/2026", 100.0, 10.0)]);
+    let first = upload_movements(&app, &file, account.id).await;
+    let second = upload_movements(&app, &file, account.id).await;
+    assert_eq!(rows(&second).await[0].action, RowAction::New);
+    confirm(&app, &first).await;
+    confirm(&app, &second).await;
+    assert_eq!(Transaction::query().count().await.unwrap(), 1);
+    assert_eq!(rows(&second).await[0].action, RowAction::Duplicate);
+    assert_eq!(latest_batch().await.summary["counts"]["duplicate"], 1);
+}
+
+#[laravel::test]
+async fn review_queues_once_and_resolves_legacy_duplicates_only_once(app: Application) {
+    let account = account().await;
+    let file = movements(&[auction("20/01/2026")]);
+    let first = upload_movements(&app, &file, account.id).await;
+    confirm(&app, &first).await;
+    let second = upload_movements(&app, &file, account.id).await;
+    assert_eq!(rows(&second).await[0].action, RowAction::Duplicate);
+    confirm(&app, &second).await;
+    let first_row = rows(&first).await.remove(0);
+    let mut duplicate = rows(&second).await.remove(0);
+    assert_eq!(first_row.review_status, ReviewStatus::Pending);
+    assert_eq!(duplicate.review_status, ReviewStatus::NotNeeded);
+    assert_eq!(duplicate.action, RowAction::Duplicate);
+
+    // Simula uma fila antiga em que as duas linhas já estavam pendentes.
+    update!(duplicate {
+        review_status: ReviewStatus::Pending
+    })
+    .await
+    .unwrap();
+    for id in [first_row.id, duplicate.id] {
+        via_proxy(app.post(format!("/import-rows/{id}/resolve")))
+            .json(json!({"kind":"dividend","asset_id":null}))
+            .await
+            .assert_redirect();
+    }
+    let resolved = rows(&second).await.remove(0);
+    assert_eq!(resolved.review_status, ReviewStatus::Resolved);
+    assert_eq!(resolved.transaction_id, rows(&first).await[0].transaction_id);
+    assert_eq!(Transaction::query().count().await.unwrap(), 1);
+}
+
+#[laravel::test]
+async fn positions_group_by_symbol_and_movements_restore_deleted_assets(app: Application) {
+    let account = account().await;
+    let asset = create!(Asset {
+        symbol: "abcd3",
+        name: "Exemplo",
+        class: AssetClass::Stock
+    })
+    .await
+    .unwrap();
+    let first = upload_movements(&app, &movements(&[buy("02/01/2026", 100.0, 10.0)]), account.id).await;
+    confirm(&app, &first).await;
+    let file = positions(&[("ABCD3", 40.0), ("abcd3", 60.0)]);
+    via_proxy(app.post("/imports"))
+        .attach("file", Attachment::from_data(file, "posicao.xlsx"))
+        .form([("kind", "b3_position")])
+        .await
+        .assert_redirect();
+    let positions = rows(&latest_batch().await).await;
+    let report = divergence::report(&positions).await.unwrap();
+    assert_eq!(report.len(), 1);
+    assert_eq!(report[0].b3_quantity, "100");
+    assert!(report[0].matches);
+
+    via_proxy(app.delete(format!("/assets/{}", asset.id)))
+        .await
+        .assert_redirect();
+    let report = divergence::report(&positions).await.unwrap();
+    assert_eq!(report[0].computed_quantity, None);
+    let next = upload_movements(&app, &movements(&[buy("03/01/2026", 10.0, 10.0)]), account.id).await;
+    confirm(&app, &next).await;
+    assert_eq!(Asset::query().count().await.unwrap(), 1);
+    assert!(Asset::find(asset.id).await.unwrap().unwrap().deleted_at.is_none());
+    let report = divergence::report(&positions).await.unwrap();
+    assert_eq!(report[0].computed_quantity.as_deref(), Some("110"));
 }
 
 // --- apoio ---------------------------------------------------------------

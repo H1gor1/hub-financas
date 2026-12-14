@@ -37,12 +37,13 @@ impl Book {
             LedgerEvent::Sell { qty, .. } if qty > held => Err(LedgerError::SellExceedsPosition { held, sold: qty }),
             LedgerEvent::SetPosition { qty, avg_price } => {
                 // Ajuste vale para a conta: tira o que ela tinha (ao PM atual) e põe o novo saldo...
+                let replacement = Position::from_balance(qty, avg_price)?;
                 let removed_cost = held * self.position.avg_price();
                 let next_qty = self.position.qty - held + qty;
                 let next_cost = if next_qty.is_zero() {
                     Decimal::ZERO
                 } else {
-                    self.position.total_cost - removed_cost + qty * avg_price
+                    self.position.total_cost - removed_cost + replacement.total_cost
                 };
                 self.position = Position {
                     qty: next_qty,

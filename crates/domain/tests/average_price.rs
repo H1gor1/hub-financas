@@ -165,3 +165,55 @@ fn non_positive_buy_is_error() {
         Err(LedgerError::NonPositive(_))
     ));
 }
+
+#[test]
+fn negative_balances_costs_and_fees_leave_the_book_unchanged() {
+    let mut book = domain::ledger::Book::default();
+    book.apply(
+        1,
+        &LedgerEvent::SetPosition {
+            qty: dec!(5),
+            avg_price: dec!(10),
+        },
+    )
+    .unwrap();
+    let before = book.position().clone();
+    for event in [
+        LedgerEvent::SetPosition {
+            qty: dec!(-1),
+            avg_price: dec!(10),
+        },
+        LedgerEvent::SetPosition {
+            qty: dec!(1),
+            avg_price: dec!(-10),
+        },
+        LedgerEvent::Buy {
+            qty: dec!(1),
+            unit_price: dec!(10),
+            fees: dec!(-1),
+        },
+        LedgerEvent::Sell {
+            qty: dec!(1),
+            unit_price: dec!(10),
+            fees: dec!(-1),
+        },
+        LedgerEvent::Bonus {
+            qty: dec!(1),
+            unit_cost: dec!(-1),
+        },
+    ] {
+        assert!(matches!(apply(&before, &event), Err(LedgerError::Negative(_))));
+        assert!(matches!(book.apply(1, &event), Err(LedgerError::Negative(_))));
+        assert_eq!(book.position(), &before);
+        assert_eq!(book.account_qty(1), dec!(5));
+    }
+    book.apply(
+        1,
+        &LedgerEvent::SetPosition {
+            qty: dec!(0),
+            avg_price: dec!(0),
+        },
+    )
+    .unwrap();
+    assert_eq!(book.position(), &Position::empty());
+}

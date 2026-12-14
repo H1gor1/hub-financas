@@ -138,6 +138,17 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | O Authelia compartilhado é reutilizado. O Quadlet opcional segue o prefixo `patrimonio-` e escuta no loopback da rede do host. O Caddy recebe o segredo por `EnvironmentFile`. | O app tem a única porta publicada pelos Quadlets e o Caddy mantém a integração com o portal compartilhado. |
 | Backup lógico em arquivo privado, com cópia criptografada fora da VM e restauração em banco separado. | Usa o disco existente e permite recuperação sem provisionar armazenamento adicional. |
 
+## Fase 1 — revisão final
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | Lançamentos de caixa exigem valor na criação e não aceitam apagar o valor na grade. A soma de valores nulos antigos retorna zero. | O saldo inicial de um ativo continua usando quantidade e preço. Um registro incompleto de caixa não impede abrir as contas. |
+| 14/12/2026 | Na Movimentação B3, o app grava `SHA-256(account_id + ":" + key_hash da linha)`. O aviso de arquivo repetido também considera a conta. | Corretoras diferentes podem ter movimentos idênticos. A fórmula muda a identidade das linhas antigas, sem conversão de dados de desenvolvimento antes da primeira implantação. |
+| 14/12/2026 | Confirmações e resoluções da fila usam o mesmo bloqueio transacional do PostgreSQL. A confirmação reclassifica cada linha e atualiza as contagens. Cada chave pode ter uma única revisão pendente. | Duas prévias podem ter sido geradas antes de existir um lançamento. Se duas pendências antigas forem resolvidas, ambas apontam para o mesmo lançamento. |
+| 14/12/2026 | O domínio e os formulários rejeitam quantidades, preços e custos negativos. Saldo de posição e custo de bonificação aceitam zero. | Permite zerar uma posição e receber bonificação sem custo, preservando o cálculo do preço médio. |
+| 14/12/2026 | Movimentação nova restaura o ativo excluído com o mesmo código. A conferência de Posição soma quantidades por código em maiúsculas e considera apenas ativos não excluídos. | O código é único e as quantidades da B3 podem estar distribuídas entre várias corretoras. |
+| 14/12/2026 | Após a autenticação, `/` redireciona para `/portfolio`. | A carteira é a tela inicial e reúne a navegação do painel. |
+
 ## Pedidos do usuário em 14/12/2026 (18:45)
 
 | Data | Decisão | Por quê |
