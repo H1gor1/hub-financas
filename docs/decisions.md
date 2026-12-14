@@ -170,6 +170,15 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | As telas principais usam listas e formulários. Até 800 px, os cadastros também usam listas e edição em diálogo. A grade é carregada sob demanda no desktop. | Permite consultar e editar sem rolagem lateral. A busca e os filtros de Transações mantêm o limite anterior de 500 lançamentos. |
 | 14/12/2026 | O olho mascara dinheiro e quantidades, oculta os gráficos e suas consultas e bloqueia a edição de valores ocultos. Percentuais textuais continuam visíveis. | Evita revelar dados financeiros ao abrir detalhes ou mover o ponteiro. |
 
+## Fase 2 — rede até o notebook (Firecrawl/SearXNG)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | **Firecrawl e SearXNG rodam no notebook `serverlocal` (Debian 13, Docker Compose), ligado à VM Oracle por WireGuard puro, não Tailscale.** A VM é o lado que escuta (1 porta UDP na Security List e no firewall); o notebook inicia o túnel com `PersistentKeepalive`. | Sem conta nem servidor de coordenação de terceiros; a VM tem IP público fixo e o notebook fica atrás de NAT/CGNAT sem abrir porta no roteador. |
+| 14/12/2026 | **Firecrawl publicado só no IP do túnel** (ex.: `10.77.0.2:3002`); SearXNG só na rede interna do Docker. `AllowedIPs` e firewall limitam o acesso à VM. | A API do Firecrawl não tem autenticação e a própria doc manda não expô-la fora de rede confiável. |
+| 14/12/2026 | **Tailscale do notebook só é desligado depois que o túnel WireGuard funcionar.** | Não perder o acesso remoto no meio da troca. |
+| 14/12/2026 | **Notebook limpo** (homelab, OpenBot e WAHA removidos; backups de `nodo`, `pega-oferta` e `Ofertas` guardados fora do repo). Recursos: i5-2450M sem AVX2, 5,7 GiB RAM, ~94 GB livres, sem bateria, só Wi-Fi. | O Firecrawl vai precisar de limites de memória baixos (paralelismo 1–2) e imagens prontas do GHCR com versão fixa, em vez de compilar no notebook. |
+
 ## Pedidos do usuário em 14/12/2026 (18:45)
 
 | Data | Decisão | Por quê |
