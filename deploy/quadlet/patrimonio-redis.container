@@ -1,0 +1,25 @@
+[Unit]
+Description=Redis do Patrimônio
+
+[Container]
+Image=docker.io/library/redis:8-alpine
+ContainerName=patrimonio-redis
+Network=patrimonio-internal.network
+Volume=patrimonio-redis.volume:/data:Z
+Exec=redis-server --maxmemory 64mb --maxmemory-policy noeviction --appendonly yes --appendfsync everysec
+HealthCmd=redis-cli -e ping
+HealthInterval=5s
+HealthTimeout=3s
+HealthStartPeriod=15s
+PodmanArgs=--memory=96m
+
+[Service]
+MemoryMax=96M
+CPUQuota=20%
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=180
+ExecStartPost=/usr/bin/timeout 90 /usr/bin/podman wait --condition=healthy patrimonio-redis
+
+[Install]
+WantedBy=default.target

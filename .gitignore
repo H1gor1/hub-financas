@@ -10,9 +10,8 @@
 
 # Segredos e ambiente local (repo público: nada disso vai pro Git)
 .env
-.env.backup
-.env.production
-.env.testing
+.env.*
+!.env.example
 *.local.*
 
 # Dados pessoais: planilhas reais, dumps e uploads nunca entram no repositório
@@ -23,6 +22,9 @@
 *.ZIP
 *.zip
 *.sql.gz
+*.dump
+*.backup
+*.dump.age
 
 # Ferramentas
 /.superpowers

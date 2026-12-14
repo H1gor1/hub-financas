@@ -1,0 +1,29 @@
+[Unit]
+Description=Worker de fila do Patrimônio
+Requires=patrimonio-db.service patrimonio-redis.service
+After=patrimonio-db.service patrimonio-redis.service
+
+[Container]
+Image=localhost/patrimonio:release
+Pull=never
+ContainerName=patrimonio-worker
+Network=patrimonio-egress.network
+Network=patrimonio-internal.network
+Volume=patrimonio-storage.volume:/app/storage:z
+EnvironmentFile=%h/.config/patrimonio/.env
+Environment=DB_MAX_CONNECTIONS=6
+Secret=patrimonio-database-url,type=env,target=DATABASE_URL
+Secret=patrimonio-auth-proxy,type=env,target=AUTH_PROXY_SECRET
+Exec=queue:work
+HealthCmd=none
+StopTimeout=30
+PodmanArgs=--memory=384m
+
+[Service]
+MemoryMax=384M
+CPUQuota=80%
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

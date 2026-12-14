@@ -116,6 +116,20 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | **Modo privado mascara montantes (inclusive o resultado em R$), mas não percentuais.** | Percentual não revela quanto dinheiro há. |
 | 14/12/2026 | **"Carteira" vira a primeira aba e o destino da marca.** Sem gráfico de evolução por enquanto. | Ainda não há histórico de preços para desenhar a curva (fase 2). |
 
+## Fase 1 — Task 11 (deploy)
+
+| Decisão | Motivo |
+|---|---|
+| CI em `ubuntu-24.04-arm`. PRs testam e montam a imagem. Push em `main` publica as tags SHA e `latest` no GHCR com `GITHUB_TOKEN`. | O runner arm64 padrão é oferecido a repositórios públicos. O servidor baixa a versão testada pelo SHA, sem compiladores ou Node. |
+| Mantemos o caminho `.github/workflows/ci.yml` e rodamos `npm test`. | Substitui o CI do starter e usa o Vitest fornecido pelo Vite Plus. |
+| Runtime Debian slim com UID 10001, assets Vite e Inertia sem SSR. A imagem publicada usa media types Docker e o Quadlet web também declara o check em `/up`. | O Podman em formato OCI padrão descarta o metadado `HEALTHCHECK` do Containerfile. O web fica sondável independentemente do formato usado na build local. |
+| As três unidades do app usam `localhost/patrimonio:release`, apontada manualmente para o SHA do GHCR após migração. | A mesma imagem atende web, worker e agendador. A tag local preserva a versão selecionada nos reboots e permite controlar a atualização do esquema. |
+| Web, worker e agendador usam as redes interna e de saída. PostgreSQL e Redis usam só a interna. O web publica em `127.0.0.1:8090`. | O Caddy é o ponto de entrada HTTPS. O banco e o Redis ficam acessíveis aos serviços da aplicação pela rede do Podman. |
+| PostgreSQL usa role proprietária sem superusuário e credenciais separadas para administração e aplicação. Cache e fila usam Redis em bases lógicas distintas. | A migração pode alterar o esquema com a mesma role usada pelo app. O cache pode ser esvaziado sem apagar jobs. |
+| O storage compartilhado entre os três processos do app usa `:z`; montagens exclusivas usam `:Z`. | Um rótulo SELinux privado no volume compartilhado impediria o acesso pelos outros serviços. |
+| O Authelia compartilhado é reutilizado. O Quadlet opcional segue o prefixo `patrimonio-` e escuta no loopback da rede do host. O Caddy recebe o segredo por `EnvironmentFile`. | O app tem a única porta publicada pelos Quadlets e o Caddy mantém a integração com o portal compartilhado. |
+| Backup lógico em arquivo privado, com cópia criptografada fora da VM e restauração em banco separado. | Usa o disco existente e permite recuperação sem provisionar armazenamento adicional. |
+
 ## Pedidos do usuário em 14/12/2026 (18:45)
 
 | Data | Decisão | Por quê |

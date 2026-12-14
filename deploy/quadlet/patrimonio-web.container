@@ -1,0 +1,32 @@
+[Unit]
+Description=Servidor HTTP do Patrimônio
+Requires=patrimonio-db.service patrimonio-redis.service
+After=patrimonio-db.service patrimonio-redis.service
+
+[Container]
+Image=localhost/patrimonio:release
+Pull=never
+ContainerName=patrimonio-web
+Network=patrimonio-egress.network
+Network=patrimonio-internal.network
+Volume=patrimonio-storage.volume:/app/storage:z
+EnvironmentFile=%h/.config/patrimonio/.env
+Environment=DB_MAX_CONNECTIONS=6
+Secret=patrimonio-database-url,type=env,target=DATABASE_URL
+Secret=patrimonio-auth-proxy,type=env,target=AUTH_PROXY_SECRET
+PublishPort=127.0.0.1:8090:8090
+HealthCmd=curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8090/up
+HealthInterval=30s
+HealthTimeout=5s
+HealthStartPeriod=20s
+StopTimeout=30
+PodmanArgs=--memory=256m
+
+[Service]
+MemoryMax=256M
+CPUQuota=50%
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

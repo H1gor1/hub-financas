@@ -1,0 +1,23 @@
+[Unit]
+Description=Authelia compartilhado (opcional)
+
+[Container]
+Image=docker.io/authelia/authelia:4.39.28
+ContainerName=patrimonio-authelia
+Network=host
+Volume=%h/.config/patrimonio/auth:/config:Z
+Secret=patrimonio-authelia-session
+Secret=patrimonio-authelia-storage
+Environment=AUTHELIA_SESSION_SECRET_FILE=/run/secrets/patrimonio-authelia-session
+Environment=AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE=/run/secrets/patrimonio-authelia-storage
+PodmanArgs=--memory=128m
+
+[Service]
+MemoryMax=128M
+CPUQuota=25%
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=180
+
+[Install]
+WantedBy=default.target
