@@ -1,0 +1,13 @@
+/target
+/node_modules
+/.superpowers
+.env
+*.local.*
+/storage/imports
+# planilhas reais nunca entram no Git (repo público)
+*.xlsx
+*.xls
+*.ZIP
+*.zip
+*.sql.gz
+/.cargo-home

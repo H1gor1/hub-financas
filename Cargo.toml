@@ -1,0 +1,14 @@
+# Workspace Cargo (equivalente ao composer.json raiz com "path repositories" no Laravel PHP).
+# O app Laravel for Rust entra na raiz na Task 4; as regras de negócio puras ficam em crates/.
+[workspace]
+resolver = "3"
+members = ["crates/domain", "crates/importers"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+rust_decimal = "1"
+rust_decimal_macros = "1"
+thiserror = "2"
