@@ -68,3 +68,10 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | Lançamento inválido (ex.: venda > posição) para o recálculo naquele ponto, grava a posição até ali, preenche `assets.ledger_error` e o job termina `succeeded` com `error` preenchido em `job_runs`. Erro de banco marca `failed`. | Erro de dado é visível e não fica tentando de novo; erro de infraestrutura vai para retry. |
 | 14/12/2026 | Conta, ativo e tipo de um lançamento não são editáveis na grade (exclua e lance de novo). | Mudar o ativo exigiria recalcular dois ativos; raro e propenso a erro. |
 | 14/12/2026 | Grade aceita número digitado no jeito brasileiro ("1.234,56", "R$ 10,5") via `parseDecimalBR`. | Teclado numérico pt-BR. |
+
+## Pedidos do usuário em 14/12/2026 (18:45)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | **`docs/design.md` é a base visual do painel** (topo preto, Inter, cápsulas, tema claro/escuro por `data-theme` salvo em `patrimonio-theme`, listas sem cartões, olho que oculta valores). Nome do produto continua "Patrimônio". Substitui as regras visuais da especificação onde conflitam: o guia usa violeta (`#696BFF`) como cor de marca e gradiente no preenchimento do gráfico principal. | Pedido explícito do usuário, posterior à especificação. |
+| 14/12/2026 | **Saldo de conta é sempre derivado de lançamentos, nunca um número sobrescrito.** O primeiro valor informado vira `initial_balance`; cada mudança depois vira um lançamento novo: `contribution` (entrou), `withdrawal` (saiu) ou, no botão "ajustar ao saldo real", `balance_adjustment` com a diferença. O saldo exibido = soma dos lançamentos sem ativo da conta. | Histórico completo do dinheiro em cada banco; base para lançar compras no cartão no futuro (novo tipo `expense` quando chegar a hora). |
