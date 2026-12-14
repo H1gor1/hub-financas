@@ -1,8 +1,8 @@
-# Workspace Cargo (equivalente ao composer.json raiz com "path repositories" no Laravel PHP).
-# O app Laravel for Rust entra na raiz na Task 4; as regras de negócio puras ficam em crates/.
+# A raiz é ao mesmo tempo o app web (pacote `patrimonio`) e o workspace.
+# Os crates em `crates/` são Rust puro (sem framework) e são testados sem banco.
 [workspace]
 resolver = "3"
-members = ["crates/domain", "crates/importers"]
+members = [".", "crates/domain", "crates/importers"]
 
 [workspace.package]
 edition = "2024"
@@ -12,3 +12,32 @@ license = "MIT"
 rust_decimal = "1"
 rust_decimal_macros = "1"
 thiserror = "2"
+
+[package]
+name = "patrimonio"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+publish = false
+
+# Keep `app` as the library name when renaming the package.
+[lib]
+name = "app"
+
+[dependencies]
+# Framework em beta (0.x): versão exata para que um `cargo update` não quebre a API sem aviso.
+laravel-rust = { version = "=0.3.0", features = ["database-postgres", "redis"] }
+mimalloc = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = { workspace = true }
+tokio = { version = "1", features = ["fs", "io-util", "macros"] }
+tracing = "0.1"
+
+# Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

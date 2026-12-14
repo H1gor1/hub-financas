@@ -1,0 +1,11 @@
+@import 'tailwindcss';
+
+@source '../js';
+
+@source not '../../src';
+@source not '../../storage';
+@source not '../../target';
+
+@theme {
+    --font-sans: ui-sans-serif, system-ui, sans-serif;
+}
