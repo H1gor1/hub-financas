@@ -5,4 +5,5 @@ pub mod imports;
 pub mod institutions;
 pub mod portfolio;
 pub mod portfolio_exports;
+pub mod quotes;
 pub mod transactions;

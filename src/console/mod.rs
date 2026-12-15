@@ -1,4 +1,23 @@
 use laravel::schedule::{self, Schedule};
 
+use crate::jobs::{SyncBrapiQuotes, SyncCoinGeckoQuotes, SyncPtaxRates};
+
 #[schedule::tasks]
-fn schedule(_schedule: &mut Schedule) {}
+fn schedule(schedule: &mut Schedule) {
+    // O scheduler trabalha em UTC. As duas janelas cobrem UTC−3 e um eventual horário de verão.
+    schedule
+        .job(SyncBrapiQuotes { force: false })
+        .cron("30 10,11 * * 1-5")
+        .when(async || Ok(laravel::now().in_tz("America/Sao_Paulo")?.hour() == 8))
+        .on_one_runner();
+    schedule
+        .job(SyncCoinGeckoQuotes)
+        .cron("35 10,11 * * *")
+        .when(async || Ok(laravel::now().in_tz("America/Sao_Paulo")?.hour() == 8))
+        .on_one_runner();
+    schedule
+        .job(SyncPtaxRates)
+        .cron("45 15,16 * * 1-5")
+        .when(async || Ok(laravel::now().in_tz("America/Sao_Paulo")?.hour() == 13))
+        .on_one_runner();
+}

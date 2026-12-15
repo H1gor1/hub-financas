@@ -5,3 +5,4 @@ pub mod export;
 pub mod import;
 pub mod ledger;
 pub mod portfolio;
+pub mod quotes;

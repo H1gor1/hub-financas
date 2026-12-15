@@ -2,7 +2,7 @@
 # Os crates em `crates/` são Rust puro (sem framework) e são testados sem banco.
 [workspace]
 resolver = "3"
-members = [".", "crates/domain", "crates/importers"]
+members = [".", "crates/domain", "crates/importers", "crates/providers"]
 
 [workspace.package]
 edition = "2024"
@@ -38,6 +38,7 @@ tracing = "0.1"
 domain = { path = "crates/domain" }
 hex = "0.4"
 importers = { path = "crates/importers" }
+providers = { path = "crates/providers" }
 sha2 = "0.10"
 subtle = "2.6"
 rust_decimal = { workspace = true }

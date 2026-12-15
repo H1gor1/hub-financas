@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useForm, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
 import HeroAmount from '@/components/HeroAmount.vue';
@@ -33,7 +34,25 @@ interface Summary {
     unpriced_cost: string;
 }
 
-const props = defineProps<{ holdings: Holding[]; summary: Summary }>();
+const props = defineProps<{
+    holdings: Holding[];
+    summary: Summary;
+    quote_budget: { remaining: number; reserve: number };
+}>();
+
+const refresh = useForm({ use_reserve: false });
+const page = usePage();
+const refreshMessage = computed(() => {
+    const message = page.flash.quotes_refresh;
+    return typeof message === 'string' ? message : '';
+});
+
+function refreshQuotes() {
+    const useReserve = props.quote_budget.remaining <= props.quote_budget.reserve;
+    if (useReserve && !window.confirm('Usar a reserva de cota da brapi para atualizar agora?')) return;
+    refresh.use_reserve = useReserve;
+    refresh.post('/quotes/refresh', { preserveScroll: true });
+}
 
 // A grade exige `id`; aqui cada linha é um ativo.
 const rows = computed(() => props.holdings.map((holding) => ({ id: holding.asset_id, ...holding })));
@@ -91,7 +110,15 @@ const lastPriceOn = computed(() =>
         <section>
             <div class="mb-[15px] flex flex-wrap items-baseline justify-between gap-3">
                 <h2 class="section-title mb-0">Minha carteira</h2>
-                <div class="flex gap-2">
+                <div class="flex flex-wrap gap-2">
+                    <button
+                        type="button"
+                        class="btn btn-control"
+                        :disabled="refresh.processing || quote_budget.remaining === 0"
+                        @click="refreshQuotes"
+                    >
+                        Atualizar cotações B3
+                    </button>
                     <a
                         href="/portfolio/export.csv"
                         class="btn btn-control"
@@ -115,9 +142,12 @@ const lastPriceOn = computed(() =>
             <DataGrid v-else :rows="rows" :columns="columns" />
 
             <p class="mt-4 text-[14px] text-secondary">
-                Último preço: Posição B3 importada<template v-if="lastPriceOn">
-                    em {{ formatDate(lastPriceOn) }}</template
-                >. Cotações automáticas chegam numa próxima fase.
+                <template v-if="lastPriceOn">Cotação mais recente em {{ formatDate(lastPriceOn) }} · </template>
+                Cota brapi restante: {{ quote_budget.remaining }}
+            </p>
+            <p v-if="refreshMessage" class="mt-2 text-sm text-secondary" role="status">{{ refreshMessage }}</p>
+            <p v-if="refresh.errors.use_reserve" class="mt-2 text-sm text-negative" role="alert">
+                {{ refresh.errors.use_reserve }}
             </p>
         </section>
     </AppLayout>

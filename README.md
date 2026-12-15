@@ -115,6 +115,28 @@ LOG_LEVEL=info
 INERTIA_SSR=false
 ```
 
+#### Segredos opcionais das cotações
+
+O worker usa `BRAPI_TOKEN` para brapi e `COINGECKO_API_KEY` para CoinGecko Demo. Você pode defini-los no `~/.config/patrimonio/.env` privado ou usar segredos do Podman. A PTAX do Banco Central é pública. Se faltar um token, o job correspondente registra “não configurado” em `job_runs` e segue.
+
+Para Podman, crie apenas os segredos que deseja usar. Leia cada valor de um arquivo privado do cofre ou pela entrada padrão.
+
+```sh
+podman secret create patrimonio-brapi-token /caminho/privado/brapi-token
+podman secret create patrimonio-coingecko-key /caminho/privado/coingecko-key
+install -d -m 700 ~/.config/containers/systemd/patrimonio-worker.container.d
+```
+
+Crie `~/.config/containers/systemd/patrimonio-worker.container.d/quotes.conf` com apenas as linhas dos segredos cadastrados.
+
+```ini
+[Container]
+Secret=patrimonio-brapi-token,type=env,target=BRAPI_TOKEN
+Secret=patrimonio-coingecko-key,type=env,target=COINGECKO_API_KEY
+```
+
+Em instalação existente, execute `systemctl --user daemon-reload` e reinicie `patrimonio-worker.service` após instalar o novo binário e aplicar as migrações. O web e o scheduler só despacham jobs na fila Redis. [Quadlets e drop-ins](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) · [Podman secrets em containers](https://docs.podman.io/en/latest/markdown/podman-container.unit.5.html)
+
 ### 3. Instalação das unidades e migração
 
 Os volumes do PostgreSQL, Redis e storage são persistentes. Os serviços web, worker e agendador compartilham o volume de storage com rotulagem SELinux `:z`. O banco e o Redis só se conectam à rede interna. O PostgreSQL inicializa a role proprietária `patrimonio_app` no primeiro boot de um volume vazio.
