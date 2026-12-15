@@ -1,7 +1,7 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    account_balances, accounts, assets, imports, institutions, portfolio, portfolio_exports, transactions,
+    account_balances, accounts, assets, imports, institutions, okx, portfolio, portfolio_exports, transactions,
 };
 
 pub fn routes(route: &mut Router) {
@@ -37,6 +37,9 @@ pub fn routes(route: &mut Router) {
     route.get("/imports/{import_batch}", imports::show);
     route.post("/imports/{import_batch}/confirm", imports::confirm);
     route.post("/import-rows/{import_row}/resolve", imports::resolve);
+
+    route.get("/integrations/okx", okx::index);
+    route.post("/integrations/okx", okx::store);
 
     route.fallback(async || laravel::abort(404));
 }

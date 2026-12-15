@@ -35,10 +35,12 @@ thiserror = { workspace = true }
 tokio = { version = "1", features = ["fs", "io-util", "macros"] }
 tracing = "0.1"
 
+base64 = "0.23"
 domain = { path = "crates/domain" }
 hex = "0.4"
+hmac = "0.13"
 importers = { path = "crates/importers" }
-sha2 = "0.10"
+sha2 = "0.11"
 subtle = "2.6"
 rust_decimal = { workspace = true }
 # Gera a exportação XLSX da carteira (e as planilhas fictícias dos testes de importação).
@@ -47,6 +49,7 @@ rust_xlsxwriter = "0.92"
 [dev-dependencies]
 # Lê de volta o XLSX exportado nos testes (mesma versão usada em crates/importers).
 calamine = "0.32"
+rust_decimal_macros = { workspace = true }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

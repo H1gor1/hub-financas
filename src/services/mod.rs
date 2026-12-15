@@ -4,4 +4,5 @@ pub mod balances;
 pub mod export;
 pub mod import;
 pub mod ledger;
+pub mod okx;
 pub mod portfolio;
