@@ -28,6 +28,14 @@ const isActive = (href: string) =>
 const dark = computed(() => theme.value === 'dark');
 
 useRecordFeedback();
+// No Safari, tocar no botão pode deixar o foco no campo anterior.
+function focusTrigger(event: MouseEvent) {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest<HTMLButtonElement>(
+        'button.record,button[aria-haspopup=dialog],button.primary-action',
+    );
+    if (button && button !== document.activeElement) button.focus({ preventScroll: true });
+}
 const main = ref<HTMLElement>();
 const pending = ref('');
 const skeleton = ref(false);
@@ -63,7 +71,11 @@ onMounted(() => {
         });
     });
     stopStart = router.on('start', ({ detail: { visit } }) => {
-        if (visit.prefetch || visit.async || visit.method !== 'get') return;
+        if (visit.method !== 'get') {
+            router.flushAll();
+            return;
+        }
+        if (visit.prefetch || visit.async) return;
         navigating.value = true;
         pending.value = visit.url.pathname;
         clearTimeout(timer);
@@ -88,7 +100,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <div class="flex min-h-screen flex-col" @invalid.capture="shake($event.target)">
+    <div class="flex min-h-screen flex-col" @click.capture="focusTrigger" @invalid.capture="shake($event.target)">
         <header class="bg-hero text-hero-text">
             <div
                 class="container-page grid grid-cols-[1fr_auto] items-center gap-y-3 border-b border-hero-divider py-4 min-[801px]:h-[88px] min-[801px]:grid-cols-[1fr_auto_1fr] min-[801px]:py-0"

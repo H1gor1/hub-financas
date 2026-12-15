@@ -3,7 +3,7 @@ defineProps<{ chart: boolean }>();
 </script>
 
 <template>
-    <div role="status" class="pointer-events-none absolute inset-0 z-10 bg-canvas py-8">
+    <div role="status" class="pointer-events-none absolute inset-0 z-10 min-h-fit bg-canvas py-8">
         <span class="sr-only">Carregando página…</span>
         <div class="single-list motion-safe:animate-pulse" aria-hidden="true">
             <svg

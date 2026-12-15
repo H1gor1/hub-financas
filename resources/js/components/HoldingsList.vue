@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import RollingValue from '@/components/RollingValue.vue';
 import { Link } from '@inertiajs/vue3';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { change, type Holding, type Prices } from '@/lib/dashboard';
 import { formatBRL, formatDate, formatQuantity, formatSigned } from '@/lib/format';
 import { assetClasses } from '@/lib/labels';
@@ -9,7 +9,20 @@ import { MASKED_QUANTITY, money, valuesHidden } from '@/lib/privacy';
 import AssetAvatar from './AssetAvatar.vue';
 import PanelDialog from './PanelDialog.vue';
 
-defineProps<{ holdings: Holding[]; prices: Prices }>();
+const props = defineProps<{ holdings: Holding[]; prices: Prices }>();
+const largestMove = computed(() => {
+    if (valuesHidden.value || props.holdings.length < 2) return;
+    let highest = 0;
+    let id: number | undefined;
+    for (const holding of props.holdings) {
+        const movement = Math.abs(Number(change(props.prices[holding.asset_id] ?? [])));
+        if (movement > highest) {
+            highest = movement;
+            id = holding.asset_id;
+        }
+    }
+    return id;
+});
 const selected = ref<Holding>();
 function spark(prices: string[]) {
     const values = prices.map(Number);
@@ -60,7 +73,12 @@ function variation(prices: string[]) {
                 <small
                     v-if="prices[item.asset_id]?.length >= 2"
                     :class="Number(change(prices[item.asset_id])) < 0 ? 'text-negative' : 'text-positive'"
-                    >{{ variation(prices[item.asset_id]) }}</small
+                    ><span
+                        :class="{ 'rounded-full bg-control px-2 py-0.5 font-semibold': largestMove === item.asset_id }"
+                        ><span v-if="largestMove === item.asset_id" class="sr-only"
+                            >Maior variação absoluta da lista · </span
+                        >{{ variation(prices[item.asset_id]) }}</span
+                    ></small
                 >
                 <small v-else>{{ item.price_on ? formatDate(item.price_on) : assetClasses[item.class] }}</small>
             </span>
