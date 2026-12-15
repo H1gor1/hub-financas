@@ -1,5 +1,5 @@
 //! Conciliação somente leitura: compara saldos reais da OKX (trading + funding + Simple Earn)
-//! com as posições/saldos calculados no livro-razão local. Nunca altera `transactions`.
+//! com as posições/saldos calculados no livro-razão local. Nunca altera o banco de dados.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -43,7 +43,8 @@ pub struct CurrencyDivergence {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReconciliationReport {
-    pub account_id: i64,
+    /// `None` quando ainda não existe conta OKX local (leitura ao vivo sem escrita no banco).
+    pub account_id: Option<i64>,
     pub total_valuation_usd: Option<String>,
     pub currencies: Vec<CurrencyDivergence>,
     pub divergences_count: usize,
@@ -65,8 +66,11 @@ impl From<laravel::Error> for ReconcileError {
 }
 
 /// Consulta saldos (trading, funding, earn), avaliação total e posições abertas na OKX
-/// e devolve divergências como sugestões — sem gravar nada no livro-razão.
-pub async fn check(client: &VerifiedOkxClient, account: &Account) -> Result<ReconciliationReport, ReconcileError> {
+/// e devolve divergências como sugestões — sem gravar nada no banco.
+pub async fn check(
+    client: &VerifiedOkxClient,
+    account: Option<&Account>,
+) -> Result<ReconciliationReport, ReconcileError> {
     let trading = client.trading_balances().await?;
     let funding = client.funding_balances().await?;
     let savings = client.savings_balances().await?;
@@ -106,14 +110,18 @@ pub async fn check(client: &VerifiedOkxClient, account: &Account) -> Result<Reco
         entry.2 += amount;
     }
 
-    let local_positions = local_asset_positions(account.id).await?;
-    let local_cash = to_rust(&balances::balance(account.id).await?);
-    let account_currency = normalize_symbol(&account.currency);
+    let (local_positions, local_brl_cash) = match account {
+        Some(account) => (
+            local_asset_positions(account.id).await?,
+            to_rust(&balances::balance(account.id).await?),
+        ),
+        None => (BTreeMap::new(), Decimal::ZERO),
+    };
 
     let mut all_currencies: BTreeSet<String> = okx_by_ccy.keys().cloned().collect();
     all_currencies.extend(local_positions.keys().cloned());
-    if !local_cash.is_zero() {
-        all_currencies.insert(account_currency.clone());
+    if !local_brl_cash.is_zero() {
+        all_currencies.insert("BRL".to_string());
     }
 
     let mut currencies = Vec::new();
@@ -121,12 +129,12 @@ pub async fn check(client: &VerifiedOkxClient, account: &Account) -> Result<Reco
         let (tr, fn_bal, sv) = okx_by_ccy.get(&ccy).copied().unwrap_or_default();
         let okx_total = (tr + fn_bal + sv).normalize();
 
-        let (computed, is_cash) = if let Some(pos_qty) = local_positions.get(&ccy) {
-            (*pos_qty, false)
-        } else if ccy == account_currency {
-            (local_cash, true)
+        // Caixa da conta em `services::balances` é sempre BRL (`asset_id IS NULL`);
+        // demais moedas/criptos (`BTC`, `USDT`, `USD`...) vêm das posições de ativos.
+        let (computed, is_cash) = if ccy == "BRL" {
+            (local_brl_cash, true)
         } else {
-            (Decimal::ZERO, false)
+            (local_positions.get(&ccy).copied().unwrap_or(Decimal::ZERO), false)
         };
 
         if okx_total.is_zero() && computed.is_zero() {
@@ -171,7 +179,7 @@ pub async fn check(client: &VerifiedOkxClient, account: &Account) -> Result<Reco
         .filter(|value| !value.trim().is_empty());
 
     Ok(ReconciliationReport {
-        account_id: account.id,
+        account_id: account.map(|acc| acc.id),
         total_valuation_usd,
         currencies,
         divergences_count,
@@ -179,13 +187,24 @@ pub async fn check(client: &VerifiedOkxClient, account: &Account) -> Result<Reco
     })
 }
 
+/// Posição atual por ativo na conta, sempre referenciada pela última data consolidada (`account_id IS NULL`)
+/// para não ressuscitar saldos antigos quando o ativo foi zerado nessa conta.
 async fn local_asset_positions(account_id: i64) -> laravel::Result<BTreeMap<String, Decimal>> {
     let rows = db::query!(
-        "SELECT DISTINCT ON (p.asset_id) upper(a.symbol) AS symbol, p.quantity \
-         FROM positions_daily p \
-         JOIN assets a ON a.id = p.asset_id \
-         WHERE p.account_id = {account_id} AND a.deleted_at IS NULL \
-         ORDER BY p.asset_id, p.on_date DESC"
+        "WITH latest AS ( \
+             SELECT DISTINCT ON (asset_id) asset_id, on_date \
+             FROM positions_daily \
+             WHERE account_id IS NULL \
+             ORDER BY asset_id, on_date DESC \
+         ) \
+         SELECT upper(a.symbol) AS symbol, p.quantity \
+         FROM latest l \
+         JOIN positions_daily p \
+           ON p.asset_id = l.asset_id \
+          AND p.on_date = l.on_date \
+          AND p.account_id = {account_id} \
+         JOIN assets a ON a.id = l.asset_id \
+         WHERE a.deleted_at IS NULL"
     )
     .select()
     .await?;
@@ -200,7 +219,7 @@ async fn local_asset_positions(account_id: i64) -> laravel::Result<BTreeMap<Stri
         }
     }
 
-    // Garante que o tipo `Asset` e `PositionDaily` continuem alinhados com o schema.
+    // Garante que `Asset` e `PositionDaily` continuem alinhados com o schema.
     let _ = (Asset::symbol, PositionDaily::quantity);
 
     Ok(positions)

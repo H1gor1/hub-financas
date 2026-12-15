@@ -10,7 +10,9 @@ use crate::http::actor::Actor;
 use crate::jobs::SyncOkx;
 use crate::models::{Account, JobRun};
 use crate::services::okx::sync::{self, OkxSyncError};
-use crate::services::okx::types::OkxError;
+use crate::services::okx::types::{OkxError, sanitize_external_text};
+
+const MAX_HTTP_ERROR_LEN: usize = 200;
 
 #[laravel::query]
 pub struct OkxIndexQuery {
@@ -26,15 +28,16 @@ pub struct TriggerOkxSync {
 }
 
 /// Retorna status da integração OKX, última execução de `sync_okx` e conciliação.
-/// Com `?live=true`, consulta saldos ao vivo em modo somente leitura sem alterar lançamentos.
-pub async fn index(
-    config: Section<Okx>,
-    Query(query): Query<OkxIndexQuery>,
-    request: Request,
-) -> laravel::Result<Response> {
+/// Com `?live=true`, consulta saldos ao vivo em modo estritamente somente leitura (sem escrever no banco).
+pub async fn index(config: Section<Okx>, Query(query): Query<OkxIndexQuery>) -> laravel::Result<Response> {
     if query.live == Some(true) {
-        let Actor(actor) = Actor::from_request(&request);
-        return match sync::reconcile_only(&config, query.account_id, &actor).await {
+        let secrets = [
+            config.api_key.as_deref().unwrap_or_default(),
+            config.secret_key.as_deref().unwrap_or_default(),
+            config.passphrase.as_deref().unwrap_or_default(),
+        ];
+
+        return match sync::reconcile_only(&config, query.account_id).await {
             Ok(reconciliation) => Ok(Json(json!({
                 "configured": true,
                 "reconciliation": reconciliation,
@@ -46,22 +49,39 @@ pub async fn index(
                 "message": "OKX não configurada.",
             }))
             .into_response()),
-            Err(OkxSyncError::Okx(OkxError::UnsafeKeyPermissions(perm))) => Ok((
-                StatusCode::FORBIDDEN,
+            Err(OkxSyncError::Okx(OkxError::InvalidBaseUrl(reason))) => Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
                 Json(json!({
                     "configured": true,
-                    "status": "unsafe_permissions",
-                    "perm": perm,
-                    "error": OkxError::UnsafeKeyPermissions(perm.clone()).to_string(),
+                    "status": "invalid_base_url",
+                    "error": sanitize_external_text(&reason, MAX_HTTP_ERROR_LEN, &secrets),
                 })),
             )
                 .into_response()),
+            Err(OkxSyncError::Okx(OkxError::UnsafeKeyPermissions(perm))) => {
+                let safe_perm = sanitize_external_text(&perm, 64, &secrets);
+                let safe_error = sanitize_external_text(
+                    &OkxError::UnsafeKeyPermissions(safe_perm.clone()).to_string(),
+                    MAX_HTTP_ERROR_LEN,
+                    &secrets,
+                );
+                Ok((
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "configured": true,
+                        "status": "unsafe_permissions",
+                        "perm": safe_perm,
+                        "error": safe_error,
+                    })),
+                )
+                    .into_response())
+            }
             Err(OkxSyncError::Okx(error)) => Ok((
                 StatusCode::BAD_GATEWAY,
                 Json(json!({
                     "configured": true,
                     "status": "okx_error",
-                    "error": error.to_string(),
+                    "error": sanitize_external_text(&error.to_string(), MAX_HTTP_ERROR_LEN, &secrets),
                 })),
             )
                 .into_response()),

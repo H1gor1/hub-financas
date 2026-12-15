@@ -6,7 +6,9 @@ use serde_json::json;
 use crate::config::services::Okx;
 use crate::models::{JobRun, JobStatus};
 use crate::services::okx::sync::{self, OkxSyncError};
-use crate::services::okx::types::OkxError;
+use crate::services::okx::types::{OkxError, sanitize_external_text};
+
+const MAX_JOB_ERROR_LEN: usize = 240;
 
 /// Sincroniza histórico da OKX (somente leitura) e gera relatório de conciliação.
 #[derive(Clone, Debug, Default, Queueable)]
@@ -35,6 +37,12 @@ impl SyncOkx {
             return Ok(());
         }
 
+        let secrets = [
+            config.api_key.as_deref().unwrap_or_default(),
+            config.secret_key.as_deref().unwrap_or_default(),
+            config.passphrase.as_deref().unwrap_or_default(),
+        ];
+
         let actor = self.actor.as_deref().unwrap_or("sync_okx");
         match sync::run(&config, self.account_id, actor).await {
             Ok(report) => {
@@ -46,12 +54,13 @@ impl SyncOkx {
                 .await?;
             }
             Err(OkxSyncError::Okx(okx_error)) => {
-                let (status_tag, detail) = classify_okx_error(&okx_error);
-                tracing::warn!(status = status_tag, error = %okx_error, "Sincronização OKX encerrada sem importar");
+                let (status_tag, detail) = classify_okx_error(&okx_error, &secrets);
+                let safe_error = sanitize_external_text(&okx_error.to_string(), MAX_JOB_ERROR_LEN, &secrets);
+                tracing::warn!(status = status_tag, error = %safe_error, "Sincronização OKX encerrada sem importar");
                 update!(run {
                     status: JobStatus::Failed,
                     finished_at: laravel::now(),
-                    error: okx_error.to_string(),
+                    error: safe_error,
                     stats: json!({ "status": status_tag, "detail": detail }),
                 })
                 .await?;
@@ -67,10 +76,11 @@ impl SyncOkx {
                 .await?;
             }
             Err(OkxSyncError::App(failure)) => {
+                let safe_error = sanitize_external_text(&failure.to_string(), MAX_JOB_ERROR_LEN, &secrets);
                 update!(run {
                     status: JobStatus::Failed,
                     finished_at: laravel::now(),
-                    error: failure.to_string(),
+                    error: safe_error,
                 })
                 .await?;
                 return Err(failure);
@@ -81,13 +91,29 @@ impl SyncOkx {
     }
 }
 
-fn classify_okx_error(error: &OkxError) -> (&'static str, serde_json::Value) {
+fn classify_okx_error(error: &OkxError, secrets: &[&str]) -> (&'static str, serde_json::Value) {
     match error {
         OkxError::NotConfigured => ("not_configured", json!(null)),
-        OkxError::UnsafeKeyPermissions(perm) => ("unsafe_permissions", json!({ "perm": perm })),
-        OkxError::RateLimited { code, .. } => ("rate_limited", json!({ "code": code })),
-        OkxError::Blocked { status, code, .. } => ("blocked", json!({ "http_status": status, "code": code })),
-        OkxError::ApiError { code, .. } => ("api_error", json!({ "code": code })),
+        OkxError::InvalidBaseUrl(_) => ("invalid_base_url", json!(null)),
+        OkxError::UnsafeKeyPermissions(perm) => (
+            "unsafe_permissions",
+            json!({ "perm": sanitize_external_text(perm, 64, secrets) }),
+        ),
+        OkxError::RateLimited { code, .. } => (
+            "rate_limited",
+            json!({ "code": sanitize_external_text(code, 32, secrets) }),
+        ),
+        OkxError::Blocked { status, code, .. } => (
+            "blocked",
+            json!({
+                "http_status": status,
+                "code": code.as_deref().map(|value| sanitize_external_text(value, 32, secrets)),
+            }),
+        ),
+        OkxError::ApiError { code, .. } => (
+            "api_error",
+            json!({ "code": sanitize_external_text(code, 32, secrets) }),
+        ),
         OkxError::Http(_) => ("http_error", json!(null)),
         OkxError::Decode(_) => ("decode_error", json!(null)),
     }
