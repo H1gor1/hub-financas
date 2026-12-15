@@ -237,7 +237,7 @@ function isForeignCurrency(currency: string): boolean {
                             v-for="account in group.accounts"
                             :key="account.id"
                             type="button"
-                            class="row record px-5 max-[800px]:px-4"
+                            class="row record card-row"
                             aria-haspopup="dialog"
                             @click="openAccount(account)"
                         >
@@ -274,7 +274,7 @@ function isForeignCurrency(currency: string): boolean {
                             v-for="account in grouped.orphans"
                             :key="account.id"
                             type="button"
-                            class="row record px-5 max-[800px]:px-4"
+                            class="row record card-row"
                             aria-haspopup="dialog"
                             @click="openAccount(account)"
                         >
@@ -360,12 +360,12 @@ function isForeignCurrency(currency: string): boolean {
                         <p v-if="valuesHidden" class="text-sm text-secondary">
                             Mostre os valores para movimentar o saldo.
                         </p>
-                        <div v-else class="flex flex-wrap gap-2">
+                        <div v-else class="grid grid-cols-3 gap-2 max-[380px]:gap-1.5">
                             <button
                                 v-for="(label, op) in balanceOperations"
                                 :key="op"
                                 type="button"
-                                class="btn btn-control min-h-11 flex-1 px-3 text-sm"
+                                class="btn btn-control min-h-11 w-full !px-2 text-center !text-[12.5px] min-[420px]:!px-3 min-[420px]:!text-sm"
                                 @click="openBalance(dialog.account, op)"
                             >
                                 {{ label }}

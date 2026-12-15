@@ -72,12 +72,12 @@ function submit() {
     </div>
 
     <form v-else class="dialog-form" @submit.prevent="submit">
-        <div role="group" aria-label="Tipo de movimentação" class="flex flex-wrap gap-2">
+        <div role="group" aria-label="Tipo de movimentação" class="grid grid-cols-3 gap-2 max-[380px]:gap-1.5">
             <button
                 v-for="(label, op) in balanceOperations"
                 :key="op"
                 type="button"
-                class="btn !h-11 flex-1 px-3 !text-sm"
+                class="btn !h-11 w-full !px-2 text-center !text-[12.5px] min-[420px]:!px-3 min-[420px]:!text-sm"
                 :class="form.operation === op ? 'btn-action' : 'btn-control'"
                 :aria-pressed="form.operation === op"
                 @click="form.operation = op"

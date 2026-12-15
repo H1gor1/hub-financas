@@ -2,6 +2,8 @@
 //!
 //! Por enquanto o preço vem só da Posição B3 importada; as cotações automáticas entram na fase 2.
 
+use std::collections::BTreeMap;
+
 use laravel::db;
 use laravel::numeric::Decimal;
 use laravel::time::civil::Date;
@@ -137,6 +139,42 @@ pub fn summarize(holdings: &[Holding]) -> Summary {
     summary.result = summary.market_value.clone() - summary.total_cost.clone();
     summary.result_pct = fraction(&summary.result, &summary.total_cost);
     summary
+}
+
+/// Última cotação conhecida em reais (e data) para cada ativo ativo, com a mesma precedência da Carteira.
+pub async fn latest_prices() -> laravel::Result<BTreeMap<i64, (Decimal, Date)>> {
+    let today = crate::services::quotes::local_date(laravel::now().timestamp())?;
+    let rows = db::query!(
+        "SELECT a.id,
+                COALESCE(quote.brl, snapshot.close_price) AS close_price,
+                COALESCE(quote.on_date, snapshot.snapshot_on) AS price_on
+         FROM assets a
+         LEFT JOIN LATERAL (
+             SELECT on_date, brl FROM market_prices_brl
+             WHERE asset_id = a.id AND on_date <= {today}
+             ORDER BY on_date DESC, source_priority, live DESC, quote_time DESC
+             LIMIT 1
+         ) quote ON true
+         LEFT JOIN LATERAL (
+             SELECT s.close_price, s.snapshot_on
+             FROM b3_position_snapshots s
+             WHERE quote.brl IS NULL AND upper(s.code) = upper(a.symbol) AND s.close_price IS NOT NULL
+             ORDER BY s.snapshot_on DESC, s.id DESC LIMIT 1
+         ) snapshot ON true
+         WHERE a.deleted_at IS NULL
+           AND COALESCE(quote.brl, snapshot.close_price) IS NOT NULL"
+    )
+    .select()
+    .await?;
+
+    let mut out = BTreeMap::new();
+    for row in rows {
+        let id: i64 = row.try_get("id")?;
+        let price: Decimal = row.try_get("close_price")?;
+        let on_date: Date = row.try_get("price_on")?;
+        out.insert(id, (price.normalized(), on_date));
+    }
+    Ok(out)
 }
 
 fn fraction(part: &Decimal, whole: &Decimal) -> Option<Decimal> {

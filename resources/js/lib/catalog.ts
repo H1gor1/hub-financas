@@ -45,6 +45,8 @@ export interface Asset {
     price_source: string;
     ledger_error: string | null;
     logo_url?: string | null;
+    last_price?: string | null;
+    price_on?: string | null;
 }
 
 export interface AssetGroup {

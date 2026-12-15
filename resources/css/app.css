@@ -339,6 +339,9 @@ select {
     min-height: 84px;
     padding: 10px 0;
 }
+.record.card-row {
+    padding: 12px 20px;
+}
 .initials,
 .asset-avatar {
     display: grid;
@@ -560,6 +563,9 @@ html:has(dialog[open]) {
     }
     .record {
         min-height: 76px;
+    }
+    .record.card-row {
+        padding: 10px 16px;
     }
     .initials,
     .asset-avatar {

@@ -9,8 +9,9 @@ import PanelDialog from '@/components/PanelDialog.vue';
 import PrivacyToggle from '@/components/PrivacyToggle.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { filterAssets, groupAssetsByClass, type Asset } from '@/lib/catalog';
-import { assetClasses, priceSources } from '@/lib/labels';
-import { valuesHidden } from '@/lib/privacy';
+import { formatBRL, formatDate } from '@/lib/format';
+import { assetClasses } from '@/lib/labels';
+import { money, valuesHidden } from '@/lib/privacy';
 
 const SEARCH_THRESHOLD = 6;
 
@@ -142,7 +143,7 @@ function classAndCurrency(asset: Asset): string {
                                 v-for="asset in group.assets"
                                 :key="asset.id"
                                 type="button"
-                                class="row record px-5 max-[800px]:px-4"
+                                class="row record card-row"
                                 aria-haspopup="dialog"
                                 @click="openEdit(asset)"
                             >
@@ -164,7 +165,11 @@ function classAndCurrency(asset: Asset): string {
                                     <small v-if="asset.ledger_error && !valuesHidden" class="text-negative">
                                         Erro no cálculo
                                     </small>
-                                    <small v-else>{{ priceSources[asset.price_source] ?? asset.price_source }}</small>
+                                    <small v-else-if="asset.last_price != null" class="tabular-nums">
+                                        {{ money(formatBRL(asset.last_price))
+                                        }}<template v-if="asset.price_on"> · {{ formatDate(asset.price_on) }}</template>
+                                    </small>
+                                    <small v-else>Sem cotação</small>
                                 </span>
                                 <span class="shrink-0 text-secondary" aria-hidden="true">›</span>
                             </button>

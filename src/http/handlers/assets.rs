@@ -3,13 +3,25 @@
 use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
+use laravel::numeric::Decimal;
 use laravel::prelude::*;
+use laravel::time::civil::Date;
 use laravel::validation::{Sometimes, ValidRequest};
+use serde::Serialize;
 
 use crate::actions::manual_edit;
 use crate::audit;
 use crate::http::actor::Actor;
 use crate::models::{Asset, AssetClass, AssetItem, Origin, PriceSource};
+use crate::services::portfolio;
+
+#[derive(Serialize)]
+struct AssetRow {
+    #[serde(flatten)]
+    item: AssetItem,
+    last_price: Option<Decimal>,
+    price_on: Option<Date>,
+}
 
 #[laravel::input(fills = Asset)]
 #[validate(anyone)]
@@ -63,13 +75,23 @@ impl EditAsset {
 }
 
 pub async fn index() -> laravel::Result<Page> {
-    let assets: Vec<AssetItem> = Asset::query()
+    let mut prices = portfolio::latest_prices().await?;
+    let assets: Vec<AssetRow> = Asset::query()
         .filter(Asset::deleted_at.is_null())
         .order_by(Asset::symbol)
         .get()
         .await?
         .into_iter()
-        .map(AssetItem::from)
+        .map(|asset| {
+            let (last_price, price_on) = prices
+                .remove(&asset.id)
+                .map_or((None, None), |(price, on_date)| (Some(price), Some(on_date)));
+            AssetRow {
+                item: AssetItem::from(asset),
+                last_price,
+                price_on,
+            }
+        })
         .collect();
 
     Ok(inertia::render("Assets/Index", props! { assets }))
