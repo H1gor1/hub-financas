@@ -124,7 +124,7 @@ fn transfer_in_and_out_adjust_account_and_cost_without_realized_gain() {
             1,
             &LedgerEvent::TransferIn {
                 qty: dec!(2),
-                unit_cost: dec!(100),
+                unit_cost: Some(dec!(100)),
             },
         )
         .unwrap();
@@ -145,4 +145,69 @@ fn transfer_in_and_out_adjust_account_and_cost_without_realized_gain() {
             requested: dec!(2),
         }
     );
+}
+
+#[test]
+fn external_transfer_in_requires_acquisition_cost() {
+    let mut book = Book::default();
+    book.apply(1, &buy(dec!(10), dec!(50))).unwrap();
+    let before = book.position().clone();
+
+    for missing in [None, Some(dec!(0))] {
+        let err = book
+            .apply(
+                1,
+                &LedgerEvent::TransferIn {
+                    qty: dec!(5),
+                    unit_cost: missing,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err, LedgerError::MissingAcquisitionCost);
+        assert_eq!(book.position(), &before, "erro não deve alterar posição nem PM");
+        assert_eq!(book.account_qty(1), dec!(10));
+    }
+
+    let neg_err = book
+        .apply(
+            1,
+            &LedgerEvent::TransferIn {
+                qty: dec!(5),
+                unit_cost: Some(dec!(-1)),
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(neg_err, LedgerError::Negative(_)));
+    assert_eq!(book.position(), &before);
+}
+
+#[test]
+fn internal_transfer_moves_account_qty_preserving_cpf_average_price() {
+    let mut book = Book::default();
+    book.apply(1, &buy(dec!(100), dec!(30))).unwrap();
+    book.apply(2, &buy(dec!(100), dec!(50))).unwrap();
+
+    // Posição consolidada: 200 ações, custo 8000, PM 40.
+    assert_eq!(book.position().qty, dec!(200));
+    assert_eq!(book.position().total_cost, dec!(8000));
+    assert_eq!(book.position().avg_price(), dec!(40));
+
+    book.transfer(1, 2, dec!(100)).unwrap();
+
+    assert_eq!(book.account_qty(1), dec!(0));
+    assert_eq!(book.account_qty(2), dec!(200));
+    assert_eq!(book.position().qty, dec!(200));
+    assert_eq!(book.position().total_cost, dec!(8000));
+    assert_eq!(book.position().avg_price(), dec!(40));
+
+    let err = book.transfer(1, 2, dec!(1)).unwrap_err();
+    assert_eq!(
+        err,
+        LedgerError::TransferExceedsPosition {
+            held: dec!(0),
+            requested: dec!(1),
+        }
+    );
+    assert_eq!(book.account_qty(2), dec!(200));
+    assert_eq!(book.position().total_cost, dec!(8000));
 }

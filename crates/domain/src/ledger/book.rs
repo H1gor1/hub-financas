@@ -64,6 +64,21 @@ impl Book {
         }
     }
 
+    /// Transferência interna entre contas do mesmo CPF: move apenas a quantidade em `by_account`,
+    /// preservando quantidade consolidada, custo total e preço médio. Em caso de erro, nada muda.
+    pub fn transfer(&mut self, from_account: i64, to_account: i64, qty: Decimal) -> Result<(), LedgerError> {
+        if qty <= Decimal::ZERO {
+            return Err(LedgerError::NonPositive("quantidade"));
+        }
+        let held = self.account_qty(from_account);
+        if qty > held {
+            return Err(LedgerError::TransferExceedsPosition { held, requested: qty });
+        }
+        *self.by_account.entry(from_account).or_default() -= qty;
+        *self.by_account.entry(to_account).or_default() += qty;
+        Ok(())
+    }
+
     fn move_account_qty(&mut self, account: i64, event: &LedgerEvent) {
         match *event {
             LedgerEvent::Buy { qty, .. } | LedgerEvent::Bonus { qty, .. } | LedgerEvent::TransferIn { qty, .. } => {

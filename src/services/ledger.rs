@@ -4,12 +4,13 @@
 //! e regrava as tabelas derivadas. Recalcula o histórico inteiro do ativo: é rápido
 //! para uma carteira pessoal e evita bugs de recálculo parcial.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use domain::ledger::{Book, LedgerEvent};
 use laravel::db;
 use laravel::model::create;
 use laravel::numeric::Decimal;
+use laravel::str::Uuid;
 use laravel::time::civil::Date;
 
 use crate::audit;
@@ -35,8 +36,43 @@ pub async fn recalculate(asset_id: i64) -> laravel::Result<Outcome> {
     let mut outcome = Outcome::default();
     let mut snapshots: BTreeMap<Date, Book> = BTreeMap::new();
     let mut gains = Vec::new();
+    let internal_transfers = group_internal_transfers(&entries);
+    let mut applied_groups = HashSet::new();
 
     for entry in &entries {
+        if let Some(group_id) = entry.transfer_group_id
+            && matches!(entry.kind, TransactionKind::TransferIn | TransactionKind::TransferOut)
+        {
+            match internal_transfers.get(&group_id) {
+                Some(Ok(transfer)) => {
+                    if entry.id == transfer.out_id {
+                        match book.transfer(transfer.from_account, transfer.to_account, transfer.qty) {
+                            Ok(()) => {
+                                applied_groups.insert(group_id);
+                                outcome.applied += 1;
+                                snapshots.insert(entry.trade_date, book.clone());
+                            }
+                            Err(error) => {
+                                outcome.error = Some(describe(entry, &error.to_string()));
+                                break;
+                            }
+                        }
+                    } else {
+                        outcome.applied += 1;
+                        if applied_groups.contains(&group_id) {
+                            snapshots.insert(entry.trade_date, book.clone());
+                        }
+                    }
+                }
+                Some(Err(message)) => {
+                    outcome.error = Some(describe(entry, message));
+                    break;
+                }
+                None => {}
+            }
+            continue;
+        }
+
         let event = match to_event(entry) {
             Ok(Some(event)) => event,
             Ok(None) => continue,
@@ -102,16 +138,9 @@ fn to_event(entry: &Transaction) -> Result<Option<LedgerEvent>, String> {
         },
         TransactionKind::TransferIn => LedgerEvent::TransferIn {
             qty: qty()?,
-            unit_cost: entry.unit_price.as_ref().map(to_rust).unwrap_or_default(),
+            unit_cost: entry.unit_price.as_ref().map(to_rust),
         },
         TransactionKind::TransferOut => LedgerEvent::TransferOut { qty: qty()? },
-        // Rendimentos/taxas pagos em unidades do próprio ativo (ex.: Simple Earn / taxa em cripto)
-        // alteram a posição; proventos ou taxas só em dinheiro (`quantity == None`) não alteram.
-        TransactionKind::Interest if entry.quantity.is_some() => LedgerEvent::Bonus {
-            qty: qty()?,
-            unit_cost: entry.unit_price.as_ref().map(to_rust).unwrap_or_default(),
-        },
-        TransactionKind::Fee if entry.quantity.is_some() => LedgerEvent::TransferOut { qty: qty()? },
         TransactionKind::InitialBalance | TransactionKind::PositionAdjustment => LedgerEvent::SetPosition {
             qty: qty()?,
             avg_price: price()?,
@@ -119,6 +148,74 @@ fn to_event(entry: &Transaction) -> Result<Option<LedgerEvent>, String> {
         _ => return Ok(None),
     };
     Ok(Some(event))
+}
+
+struct InternalTransfer {
+    out_id: i64,
+    from_account: i64,
+    to_account: i64,
+    qty: rust_decimal::Decimal,
+}
+
+fn group_internal_transfers(entries: &[Transaction]) -> HashMap<Uuid, Result<InternalTransfer, String>> {
+    let mut by_group: HashMap<Uuid, Vec<&Transaction>> = HashMap::new();
+    for entry in entries {
+        if let Some(group_id) = entry.transfer_group_id
+            && matches!(entry.kind, TransactionKind::TransferIn | TransactionKind::TransferOut)
+        {
+            by_group.entry(group_id).or_default().push(entry);
+        }
+    }
+
+    by_group
+        .into_iter()
+        .map(|(group_id, legs)| (group_id, pair_internal_transfer(&legs)))
+        .collect()
+}
+
+fn pair_internal_transfer(legs: &[&Transaction]) -> Result<InternalTransfer, String> {
+    if legs.len() == 1 {
+        let missing = match legs[0].kind {
+            TransactionKind::TransferOut => "entrada",
+            TransactionKind::TransferIn => "saída",
+            _ => "contraparte",
+        };
+        return Err(format!(
+            "transferência interna incompleta: falta a {missing} correspondente no grupo"
+        ));
+    }
+    if legs.len() != 2 {
+        return Err(
+            "transferência interna inválida: o grupo precisa ter exatamente uma saída e uma entrada".to_string(),
+        );
+    }
+
+    let (out_leg, in_leg) = match (legs[0].kind, legs[1].kind) {
+        (TransactionKind::TransferOut, TransactionKind::TransferIn) => (legs[0], legs[1]),
+        (TransactionKind::TransferIn, TransactionKind::TransferOut) => (legs[1], legs[0]),
+        _ => {
+            return Err("transferência interna inválida: o grupo precisa ter uma saída e uma entrada".to_string());
+        }
+    };
+
+    if out_leg.account_id == in_leg.account_id {
+        return Err("transferência interna precisa envolver contas diferentes".to_string());
+    }
+
+    let out_qty = required(out_leg.quantity.as_ref(), "quantidade")?;
+    let in_qty = required(in_leg.quantity.as_ref(), "quantidade")?;
+    if out_qty != in_qty {
+        return Err(format!(
+            "transferência interna inválida: saída de {out_qty} difere da entrada de {in_qty}"
+        ));
+    }
+
+    Ok(InternalTransfer {
+        out_id: out_leg.id,
+        from_account: out_leg.account_id,
+        to_account: in_leg.account_id,
+        qty: out_qty,
+    })
 }
 
 async fn save(

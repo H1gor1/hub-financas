@@ -112,11 +112,26 @@ fn validate_amount(kind: TransactionKind, asset_id: Option<i64>, amount: Option<
     Ok(())
 }
 
+fn validate_transfer_quantity(
+    kind: TransactionKind,
+    asset_id: Option<i64>,
+    quantity: Option<&Decimal>,
+) -> laravel::Result<()> {
+    if asset_id.is_some() && matches!(kind, TransactionKind::TransferIn | TransactionKind::TransferOut) {
+        let valid = quantity.is_some_and(|value| value > &Decimal::default());
+        if !valid {
+            invalid!(quantity => "Informe uma quantidade maior que zero.");
+        }
+    }
+    Ok(())
+}
+
 pub async fn store(input: ValidRequest<NewTransaction>) -> laravel::Result<Redirect> {
     let (form, request) = input.into_parts();
     let Actor(actor) = Actor::from_request(&request);
 
     validate_amount(form.kind, form.asset_id, form.gross_amount.as_ref())?;
+    validate_transfer_quantity(form.kind, form.asset_id, form.quantity.as_ref())?;
 
     let entry = db::transaction(async |tx| {
         audit::set_actor(tx, &actor, Origin::Manual).await?;
@@ -140,6 +155,9 @@ pub async fn update(mut entry: Transaction, input: ValidRequest<EditTransaction>
     }
     if let Sometimes::Present(amount) = &form.gross_amount {
         validate_amount(entry.kind, entry.asset_id, amount.as_ref())?;
+    }
+    if let Sometimes::Present(quantity) = &form.quantity {
+        validate_transfer_quantity(entry.kind, entry.asset_id, quantity.as_ref())?;
     }
     let locked_fields = manual_edit::lock(&entry.locked_fields, &form.sent_fields());
 

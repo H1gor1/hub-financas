@@ -17,6 +17,8 @@ pub enum LedgerError {
     SellExceedsPosition { held: Decimal, sold: Decimal },
     #[error("saída de {requested} maior que a posição de {held}")]
     TransferExceedsPosition { held: Decimal, requested: Decimal },
+    #[error("informe o custo de aquisição")]
+    MissingAcquisitionCost,
     #[error("{0} precisa ser maior que zero")]
     NonPositive(&'static str),
     #[error("{0} não pode ser negativo")]
@@ -102,9 +104,29 @@ pub fn apply(pos: &Position, ev: &LedgerEvent) -> Result<(Position, Option<Reali
                 None,
             ))
         }
-        LedgerEvent::Bonus { qty, unit_cost } | LedgerEvent::TransferIn { qty, unit_cost } => {
+        LedgerEvent::Bonus { qty, unit_cost } => {
             non_negative(unit_cost, "custo unitário")?;
             positive(qty, "quantidade")?;
+            Ok((
+                Position {
+                    qty: pos.qty + qty,
+                    total_cost: pos.total_cost + qty * unit_cost,
+                },
+                None,
+            ))
+        }
+        LedgerEvent::TransferIn { qty, unit_cost } => {
+            positive(qty, "quantidade")?;
+            let unit_cost = match unit_cost {
+                Some(cost) => {
+                    non_negative(cost, "custo de aquisição")?;
+                    if cost.is_zero() {
+                        return Err(LedgerError::MissingAcquisitionCost);
+                    }
+                    cost
+                }
+                None => return Err(LedgerError::MissingAcquisitionCost),
+            };
             Ok((
                 Position {
                     qty: pos.qty + qty,
