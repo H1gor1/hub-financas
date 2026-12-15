@@ -373,8 +373,9 @@ async fn imports_fills_distinct_by_inst_id_with_fees_counterparties_and_transfer
         .await
         .unwrap();
 
-    // 2 fills × 2 pernas (base + contrapartida USDT) = 4 + 2 depósitos concluídos + 1 saque BTC + 1 bill earn = 8.
-    assert_eq!(first.inserted, 8);
+    // 2 fills: BTC-USDT (2 pernas) + ETH-USDT (3 pernas: ETH + venda USDT + taxa USDT) = 5
+    // + 2 depósitos concluídos + 1 saque BTC + 1 bill earn (bonus) = 9.
+    assert_eq!(first.inserted, 9);
     assert_eq!(first.pending_conversion.len(), 0);
     assert_eq!(
         first.ignored, 3,
@@ -428,6 +429,16 @@ async fn imports_fills_distinct_by_inst_id_with_fees_counterparties_and_transfer
     assert_eq!(decimal(&eth_pos.quantity), dec!(1));
     assert_eq!(decimal(&eth_pos.total_cost), dec!(16516.5)); // (3000 + 3) * 5.50
 
+    // Rendimento Simple Earn em USDT é gravado como `bonus` (não `interest`).
+    let usdt_bonus = Transaction::query()
+        .filter(Transaction::asset_id.eq(usdt.id) & Transaction::kind.eq(TransactionKind::Bonus))
+        .first()
+        .await
+        .unwrap()
+        .expect("Simple Earn deve ser gravado como bonus");
+    assert_eq!(decimal_opt(&usdt_bonus.quantity), Some(dec!(2.5)));
+    assert_eq!(decimal_opt(&usdt_bonus.unit_price), Some(dec!(5.5)));
+
     // USDT: depósito 10000 - compra BTC 4500 - compra ETH (3000 + 3) + earn 2.5 = 2499.5.
     let usdt_pos = latest_position(usdt.id).await;
     assert_eq!(decimal(&usdt_pos.quantity), dec!(2499.5));
@@ -438,8 +449,8 @@ async fn imports_fills_distinct_by_inst_id_with_fees_counterparties_and_transfer
         .unwrap();
     assert_eq!(second.inserted, 0);
     assert_eq!(second.updated, 0);
-    assert_eq!(second.unchanged, 8);
-    assert_eq!(Transaction::query().count().await.unwrap(), 8);
+    assert_eq!(second.unchanged, 9);
+    assert_eq!(Transaction::query().count().await.unwrap(), 9);
 }
 
 #[laravel::test(app = app_with_okx)]
@@ -819,6 +830,263 @@ async fn signals_warning_when_pagination_reaches_max_pages(app: Application) {
         "esperava aviso de truncamento de paginação, veio: {:?}",
         report.warnings
     );
+}
+
+#[laravel::test(app = app_with_okx)]
+async fn signals_warning_when_full_page_has_missing_or_repeated_cursor(app: Application) {
+    // 100 depósitos com o mesmo `ts`: página 2 repete o cursor `after` e deve marcar `truncated = true`.
+    let repeated_ts_batch: Vec<serde_json::Value> = (0..100)
+        .map(|idx| {
+            json!({
+                "depId": format!("dep-same-ts-{idx}"),
+                "ccy": "BRL",
+                "amt": "10",
+                "state": "2",
+                "ts": "1796119200000"
+            })
+        })
+        .collect();
+    // 100 saques com `ts` vazio no último item: cursor ausente em página cheia também marca `truncated = true`.
+    let missing_cursor_batch: Vec<serde_json::Value> = (0..100)
+        .map(|idx| {
+            json!({
+                "wdId": format!("wd-empty-ts-{idx}"),
+                "ccy": "BRL",
+                "amt": "10",
+                "state": "1",
+                "ts": ""
+            })
+        })
+        .collect();
+
+    let _http = fake_full_okx_session(
+        json!([]),
+        serde_json::Value::Array(repeated_ts_batch),
+        serde_json::Value::Array(missing_cursor_batch),
+        json!([]),
+        json!([]),
+        json!([]),
+        json!([]),
+        json!([]),
+    );
+
+    let ptax = FixedPtaxProvider { rate: None };
+    let report = sync::run_with_ptax(&okx_config(&app), None, "higor", &ptax)
+        .await
+        .unwrap();
+
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("deposit-history")),
+        "esperava aviso para cursor repetido em deposit-history: {:?}",
+        report.warnings
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("withdrawal-history")),
+        "esperava aviso para cursor ausente em withdrawal-history: {:?}",
+        report.warnings
+    );
+}
+
+#[laravel::test(app = app_with_okx)]
+async fn handles_base_fee_on_sell_and_quote_fee_without_artificial_realized_gain(app: Application) {
+    struct DatePtax;
+    impl app::services::okx::fx::PtaxProvider for DatePtax {
+        fn usd_brl_on<'a>(&'a self, date: laravel::time::civil::Date) -> app::services::okx::fx::PtaxFuture<'a> {
+            let rate = if date == laravel::time::civil::date(2026, 12, 1) {
+                Some(dec!(5.00))
+            } else {
+                Some(dec!(5.50))
+            };
+            Box::pin(async move { Ok(rate) })
+        }
+    }
+
+    // Dia 1 (2026-12-01, PTAX 5.00): deposita 5000 USDT + 50050 BRL; compra 0.1001 BTC @ 500000 BRL.
+    // Dia 2 (2026-12-02, PTAX 5.50):
+    // - compra 1 ETH @ 3000 USDT com taxa -3 USDT (feeCcy = USDT):
+    //   venda de USDT = 3000 @ 5.50 (ganho cambial real = 3000 * 0.50 = 1500; ZERO ganho/perda na taxa de 3 USDT)
+    // - vende 0.1 BTC @ 520000 BRL com taxa -0.0001 BTC (feeCcy = BTC):
+    //   saem 0.1001 BTC da posição pelo valor líquido 52000 BRL → lucro realizado = 52000 - 50050 = 1950 BRL.
+    let _http = fake_full_okx_session(
+        json!([
+            {
+                "instType": "SPOT",
+                "instId": "ETH-USDT",
+                "tradeId": "tr-eth-quote-fee",
+                "billId": "bill-eth-quote-fee",
+                "side": "buy",
+                "fillPx": "3000",
+                "fillSz": "1",
+                "fee": "-3",
+                "feeCcy": "USDT",
+                "fillTime": "1796212800000",
+                "ts": "1796212800000"
+            },
+            {
+                "instType": "SPOT",
+                "instId": "BTC-BRL",
+                "tradeId": "tr-btc-sell-base-fee",
+                "billId": "bill-btc-sell-base-fee",
+                "side": "sell",
+                "fillPx": "520000",
+                "fillSz": "0.1",
+                "fee": "-0.0001",
+                "feeCcy": "BTC",
+                "fillTime": "1796216400000",
+                "ts": "1796216400000"
+            },
+            {
+                "instType": "SPOT",
+                "instId": "BTC-BRL",
+                "tradeId": "tr-btc-buy-day1",
+                "billId": "bill-btc-buy-day1",
+                "side": "buy",
+                "fillPx": "500000",
+                "fillSz": "0.1001",
+                "fee": "0",
+                "feeCcy": "BRL",
+                "fillTime": "1796126400000",
+                "ts": "1796126400000"
+            }
+        ]),
+        json!([
+            { "depId": "dep-usdt-d1", "ccy": "USDT", "amt": "5000", "state": "2", "ts": "1796119200000" },
+            { "depId": "dep-brl-d1", "ccy": "BRL", "amt": "50050", "state": "2", "ts": "1796119200000" }
+        ]),
+        json!([]),
+        json!([]),
+        json!([]),
+        json!([{
+            "details": [
+                { "ccy": "ETH", "eq": "1" },
+                { "ccy": "USDT", "eq": "1997" },
+                { "ccy": "BRL", "eq": "52000" }
+            ]
+        }]),
+        json!([]),
+        json!([]),
+    );
+
+    let report = sync::run_with_ptax(&okx_config(&app), None, "higor", &DatePtax)
+        .await
+        .unwrap();
+    assert_eq!(
+        report.reconciliation.divergences_count, 0,
+        "saldos BTC, ETH, USDT e BRL devem bater 100%: {:?}",
+        report.reconciliation.currencies
+    );
+
+    let eth = Asset::query()
+        .filter(Asset::symbol.eq("ETH"))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    let usdt = Asset::query()
+        .filter(Asset::symbol.eq("USDT"))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    let btc = Asset::query()
+        .filter(Asset::symbol.eq("BTC"))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+
+    // ETH incorpora a taxa de 3 USDT uma única vez em `fees` (16.50 BRL).
+    let eth_pos = latest_position(eth.id).await;
+    assert_eq!(decimal(&eth_pos.total_cost), dec!(16516.5));
+
+    // USDT: saem 3003 (3000 via Sell + 3 via TransferOut), mas a venda realiza lucro só sobre os 3000 USDT.
+    let usdt_pos = latest_position(usdt.id).await;
+    assert_eq!(decimal(&usdt_pos.quantity), dec!(1997));
+    let usdt_gain = RealizedGain::query()
+        .filter(RealizedGain::asset_id.eq(usdt.id))
+        .first()
+        .await
+        .unwrap()
+        .expect("venda de USDT gera ganho cambial apenas sobre gross_quote");
+    assert_eq!(decimal(&usdt_gain.quantity), dec!(3000));
+    assert_eq!(decimal(&usdt_gain.net_proceeds), dec!(16500));
+    assert_eq!(decimal(&usdt_gain.cost), dec!(15000));
+    assert_eq!(decimal(&usdt_gain.result), dec!(1500));
+
+    // BTC: venda com taxa na base consome 0.1001 BTC e apura lucro líquido de 1950 BRL.
+    let btc_pos = latest_position(btc.id).await;
+    assert_eq!(decimal(&btc_pos.quantity), dec!(0));
+    let btc_gain = RealizedGain::query()
+        .filter(RealizedGain::asset_id.eq(btc.id))
+        .first()
+        .await
+        .unwrap()
+        .expect("venda de BTC gera lucro realizado");
+    assert_eq!(decimal(&btc_gain.quantity), dec!(0.1001));
+    assert_eq!(decimal(&btc_gain.net_proceeds), dec!(52000));
+    assert_eq!(decimal(&btc_gain.cost), dec!(50050));
+    assert_eq!(decimal(&btc_gain.result), dec!(1950));
+}
+
+#[laravel::test(app = app_with_okx)]
+async fn crypto_deposit_without_known_cost_stays_pending_without_diluting_avg_price(app: Application) {
+    let _http = fake_full_okx_session(
+        json!([
+            {
+                "instType": "SPOT",
+                "instId": "BTC-BRL",
+                "tradeId": "tr-btc-buy-only",
+                "billId": "bill-btc-buy-only",
+                "side": "buy",
+                "fillPx": "500000",
+                "fillSz": "0.1",
+                "fee": "0",
+                "feeCcy": "BRL",
+                "fillTime": "1796126400000",
+                "ts": "1796126400000"
+            }
+        ]),
+        json!([
+            { "depId": "dep-brl-1", "ccy": "BRL", "amt": "50000", "state": "2", "ts": "1796119200000" },
+            { "depId": "dep-btc-external", "ccy": "BTC", "amt": "0.2", "state": "2", "ts": "1796212800000" }
+        ]),
+        json!([]),
+        json!([]),
+        json!([]),
+        json!([{ "details": [{ "ccy": "BTC", "eq": "0.3" }] }]),
+        json!([]),
+        json!([]),
+    );
+
+    let ptax = FixedPtaxProvider { rate: None };
+    let report = sync::run_with_ptax(&okx_config(&app), None, "higor", &ptax)
+        .await
+        .unwrap();
+
+    assert_eq!(report.pending_conversion.len(), 1);
+    assert_eq!(report.pending_conversion[0].kind, "deposit");
+    assert_eq!(report.pending_conversion[0].external_id, "dep-btc-external");
+    assert_eq!(report.pending_conversion[0].currency, "BTC");
+    assert!(report.pending_conversion[0].reason.contains("custo de aquisição"));
+
+    // PM de BTC permanece intacto em 500.000 BRL (não foi diluído para 166.666,67).
+    let btc = Asset::query()
+        .filter(Asset::symbol.eq("BTC"))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(btc.ledger_error.is_none());
+    let btc_pos = latest_position(btc.id).await;
+    assert_eq!(decimal(&btc_pos.quantity), dec!(0.1));
+    assert_eq!(decimal(&btc_pos.avg_price), dec!(500000));
+    assert_eq!(decimal(&btc_pos.total_cost), dec!(50000));
 }
 
 #[laravel::test(app = app_without_okx)]
