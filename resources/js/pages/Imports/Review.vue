@@ -4,7 +4,7 @@ import { reactive } from 'vue';
 
 import AppLayout from '@/layouts/AppLayout.vue';
 import { valuesHidden } from '@/lib/privacy';
-import { transactionKinds } from '@/lib/labels';
+import { investmentKinds, transactionKinds } from '@/lib/labels';
 
 interface Row {
     id: number;
@@ -53,7 +53,11 @@ const input = 'field';
                 <div class="flex flex-wrap gap-2">
                     <select v-model="choices[row.id].kind" :class="input">
                         <option value="" disabled>Tipo do lançamento</option>
-                        <option v-for="(label, value) in transactionKinds" :key="value" :value="value">
+                        <option
+                            v-for="(label, value) in choices[row.id].asset_id ? investmentKinds : transactionKinds"
+                            :key="value"
+                            :value="value"
+                        >
                             {{ label }}
                         </option>
                     </select>

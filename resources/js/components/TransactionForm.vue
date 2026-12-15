@@ -3,13 +3,14 @@ import { Link, useForm } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import { parseDecimalBR } from '@/components/grid/columns';
 import type { Entry, Options } from '@/lib/dashboard';
-import { transactionKinds } from '@/lib/labels';
+import { investmentKinds, transactionKinds } from '@/lib/labels';
 import { valuesHidden } from '@/lib/privacy';
 import PanelDialog from './PanelDialog.vue';
 
 const props = defineProps<Options & { entry?: Entry }>();
 const emit = defineEmits<{ close: [] }>();
 const entry = props.entry;
+const kinds = entry?.asset_id == null ? transactionKinds : investmentKinds;
 const form = useForm({
     kind: entry?.kind ?? 'contribution',
     account_id: entry?.account_id ?? props.accounts[0]?.id,
@@ -72,7 +73,7 @@ function save() {
         <form v-else class="dialog-form" @submit.prevent="save">
             <label
                 >Tipo<select v-model="form.kind" class="field" :disabled="!!entry">
-                    <option v-for="(name, key) in transactionKinds" :key="key" :value="key">{{ name }}</option>
+                    <option v-for="(name, key) in kinds" :key="key" :value="key">{{ name }}</option>
                 </select></label
             >
             <label

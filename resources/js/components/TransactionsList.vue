@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { router } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
-import { amount, relativeDate, type Entry, type Options } from '@/lib/dashboard';
+import { amount, relativeDate, transactionLabels, type Entry, type Options } from '@/lib/dashboard';
 import { formatDate, formatSigned, formatQuantity, formatBRL } from '@/lib/format';
-import { transactionKinds } from '@/lib/labels';
 import { MASKED_QUANTITY, money, valuesHidden } from '@/lib/privacy';
 import Initials from './Initials.vue';
 import PanelDialog from './PanelDialog.vue';
@@ -17,11 +16,8 @@ const entries = computed(() => {
     const assets = new Map(props.assets.map((a) => [a.id, a.symbol]));
     return props.transactions.map((entry) => {
         const symbol = assets.get(entry.asset_id ?? 0);
-        const category = transactionKinds[entry.kind];
         const account = accounts.get(entry.account_id) ?? 'Conta excluída';
-        const title = entry.notes || (symbol ? `${category} · ${symbol}` : category);
-        const value = amount(entry);
-        return { entry, account, symbol, category, title, value };
+        return { entry, account, symbol, ...transactionLabels(entry, account, symbol), value: amount(entry) };
     });
 });
 type Row = (typeof entries.value)[number];
@@ -88,12 +84,7 @@ function remove(row: Row) {
             "
         >
             <Initials :name="row.symbol || row.title" />
-            <span class="record-name"
-                ><strong>{{ row.title }}</strong
-                ><small>{{
-                    row.title === row.category ? row.account : row.category + ' · ' + row.account
-                }}</small></span
-            >
+            <span class="record-name"><strong>{{ row.title }}</strong><small>{{ row.subtitle }}</small></span>
             <span class="record-value"
                 ><strong :class="Number(row.value) > 0 ? 'text-positive' : ''">{{ display(row) }}</strong
                 ><small>{{ relativeDate(row.entry.trade_date, today) }}</small></span

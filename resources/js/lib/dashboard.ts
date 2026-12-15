@@ -1,3 +1,5 @@
+import { investmentKinds, transactionKinds } from './labels';
+
 export interface Holding {
     asset_id: number;
     symbol: string;
@@ -34,6 +36,15 @@ export interface Entry {
 }
 
 export type Prices = Record<number, string[]>;
+
+export function transactionLabels(entry: Pick<Entry, 'kind' | 'asset_id' | 'notes'>, account: string, symbol?: string) {
+    const kinds = entry.asset_id == null ? transactionKinds : investmentKinds;
+    const category = kinds[entry.kind];
+    const description = entry.notes?.trim();
+    const title = description || (symbol ? `${category} · ${symbol}` : category);
+    const subtitle = description && description !== category ? `${category} · ${account}` : account;
+    return { category, title, subtitle };
+}
 
 export function relativeDate(date: string, today: string) {
     const days = (Date.parse(today) - Date.parse(date)) / 86400000;
