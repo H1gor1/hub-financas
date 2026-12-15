@@ -85,13 +85,38 @@ pub async fn index() -> laravel::Result<Page> {
     ))
 }
 
+fn validate_amount(kind: TransactionKind, asset_id: Option<i64>, amount: Option<&Decimal>) -> laravel::Result<()> {
+    use TransactionKind::*;
+
+    let Some(amount) = amount else {
+        if asset_id.is_none() && CASH_KINDS.contains(&kind) {
+            invalid!(gross_amount => "Informe o valor do lançamento em dinheiro.");
+        }
+        return Ok(());
+    };
+
+    // A direção do movimento já está no tipo. Só o ajuste registra a diferença com sinal.
+    if kind == BalanceAdjustment {
+        return Ok(());
+    }
+    if matches!(
+        kind,
+        Contribution | Withdrawal | Dividend | Jcp | FiiIncome | Fee | Interest | TransferIn | TransferOut
+    ) && amount <= &Decimal::default()
+    {
+        invalid!(gross_amount => "Informe um valor maior que zero.");
+    }
+    if amount < &Decimal::default() {
+        invalid!(gross_amount => "O valor não pode ser negativo.");
+    }
+    Ok(())
+}
+
 pub async fn store(input: ValidRequest<NewTransaction>) -> laravel::Result<Redirect> {
     let (form, request) = input.into_parts();
     let Actor(actor) = Actor::from_request(&request);
 
-    if form.asset_id.is_none() && CASH_KINDS.contains(&form.kind) && form.gross_amount.is_none() {
-        invalid!(gross_amount => "Informe o valor do lançamento em dinheiro.");
-    }
+    validate_amount(form.kind, form.asset_id, form.gross_amount.as_ref())?;
 
     let entry = db::transaction(async |tx| {
         audit::set_actor(tx, &actor, Origin::Manual).await?;
@@ -113,8 +138,8 @@ pub async fn update(mut entry: Transaction, input: ValidRequest<EditTransaction>
     if entry.deleted_at.is_some() {
         return Err(laravel::abort(404));
     }
-    if entry.asset_id.is_none() && CASH_KINDS.contains(&entry.kind) && form.gross_amount.is_null() {
-        invalid!(gross_amount => "Informe o valor do lançamento em dinheiro.");
+    if let Sometimes::Present(amount) = &form.gross_amount {
+        validate_amount(entry.kind, entry.asset_id, amount.as_ref())?;
     }
     let locked_fields = manual_edit::lock(&entry.locked_fields, &form.sent_fields());
 
