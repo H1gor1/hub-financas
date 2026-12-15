@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import SaveButton from '@/components/SaveButton.vue';
+import { showSaved } from '@/lib/motion';
 import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
@@ -65,7 +67,8 @@ function submit() {
         }
         form.transform(() => changes).patch(`/institutions/${props.institution.id}`, {
             preserveScroll: true,
-            onSuccess: () => {
+            onSuccess: async () => {
+                await showSaved();
                 notify('Instituição atualizada');
                 emit('saved');
             },
@@ -73,7 +76,8 @@ function submit() {
     } else {
         form.transform(() => payload).post('/institutions', {
             preserveScroll: true,
-            onSuccess: () => {
+            onSuccess: async () => {
+                await showSaved();
                 notify('Instituição criada');
                 emit('saved');
             },
@@ -156,23 +160,7 @@ function remove() {
         <p v-for="message in otherErrors" :key="message" role="alert" class="text-sm text-negative">{{ message }}</p>
 
         <div class="flex flex-col gap-2">
-            <button
-                type="submit"
-                :disabled="form.processing"
-                :aria-busy="form.processing || undefined"
-                class="btn btn-action w-full"
-            >
-                <LoadingSpinner v-if="form.processing" />
-                {{
-                    form.processing
-                        ? institution
-                            ? 'Salvando…'
-                            : 'Criando…'
-                        : institution
-                          ? 'Salvar alterações'
-                          : 'Criar instituição'
-                }}
-            </button>
+            <SaveButton :form="form" :label="institution ? 'Salvar alterações' : 'Criar instituição'" class="w-full" />
             <button type="button" class="btn btn-control w-full" @click="emit('cancel')">Cancelar</button>
         </div>
     </form>

@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import SaveButton from '@/components/SaveButton.vue';
+import { showSaved } from '@/lib/motion';
 import { useForm } from '@inertiajs/vue3';
 
-import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import MoneyInput from '@/components/MoneyInput.vue';
 import { valuesHidden } from '@/lib/privacy';
 import { notify } from '@/lib/toast';
@@ -27,14 +28,16 @@ function submit() {
     if (props.card) {
         form.patch(`/meal-cards/${props.card.id}`, {
             preserveScroll: true,
-            onSuccess: () => {
+            onSuccess: async () => {
+                await showSaved();
                 notify('Cartão atualizado');
                 emit('saved');
             },
         });
     } else {
         form.post('/meal-cards', {
-            onSuccess: () => {
+            onSuccess: async () => {
+                await showSaved();
                 notify('Cartão criado');
                 emit('saved');
             },
@@ -111,15 +114,7 @@ function submit() {
             Cartão ativo
         </label>
         <div class="flex flex-wrap gap-2">
-            <button
-                type="submit"
-                :disabled="form.processing"
-                :aria-busy="form.processing || undefined"
-                class="btn btn-action min-h-11"
-            >
-                <LoadingSpinner v-if="form.processing" />
-                {{ form.processing ? 'Salvando…' : 'Salvar cartão' }}
-            </button>
+            <SaveButton :form="form" :label="'Salvar cartão'" class="min-h-11" />
             <button type="button" class="btn btn-control min-h-11" @click="emit('cancel')">Cancelar</button>
         </div>
     </form>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import SaveButton from '@/components/SaveButton.vue';
+import { showSaved } from '@/lib/motion';
 import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
@@ -81,7 +83,8 @@ function submit() {
         }
         form.transform(() => changes).patch(`/assets/${props.asset.id}`, {
             preserveScroll: true,
-            onSuccess: () => {
+            onSuccess: async () => {
+                await showSaved();
                 notify('Ativo atualizado');
                 emit('saved');
             },
@@ -89,7 +92,8 @@ function submit() {
     } else {
         form.transform(() => payload).post('/assets', {
             preserveScroll: true,
-            onSuccess: () => {
+            onSuccess: async () => {
+                await showSaved();
                 notify('Ativo criado');
                 emit('saved');
             },
@@ -213,15 +217,7 @@ function remove() {
         <p v-for="message in otherErrors" :key="message" role="alert" class="text-sm text-negative">{{ message }}</p>
 
         <div class="flex flex-col gap-2">
-            <button
-                type="submit"
-                :disabled="form.processing"
-                :aria-busy="form.processing || undefined"
-                class="btn btn-action w-full"
-            >
-                <LoadingSpinner v-if="form.processing" />
-                {{ form.processing ? (asset ? 'Salvando…' : 'Criando…') : asset ? 'Salvar alterações' : 'Criar ativo' }}
-            </button>
+            <SaveButton :form="form" :label="asset ? 'Salvar alterações' : 'Criar ativo'" class="w-full" />
             <button type="button" class="btn btn-control w-full" @click="emit('cancel')">Cancelar</button>
         </div>
     </form>

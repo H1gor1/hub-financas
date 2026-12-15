@@ -2,9 +2,9 @@
 // Moldura de todas as páginas (docs/design.md §3–§5): topo preto de borda a borda nos dois temas,
 // conteúdo em `min(87%, 1220px)` sobre o fundo do tema.
 import { Link, router, usePage } from '@inertiajs/vue3';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { nextTick, computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
-import { reducedMotion, staggerDelay } from '@/lib/motion';
+import { reducedMotion, shake, staggerDelay } from '@/lib/motion';
 import PageSkeleton from '@/components/PageSkeleton.vue';
 import BrandMark from '@/components/BrandMark.vue';
 import MoreMenu from '@/components/MoreMenu.vue';
@@ -31,6 +31,7 @@ const pending = ref('');
 const skeleton = ref(false);
 let timer: ReturnType<typeof setTimeout>;
 const navigating = ref(false);
+let stopError: (() => void) | undefined;
 let stopStart: (() => void) | undefined;
 let stopFinish: (() => void) | undefined;
 onMounted(() => {
@@ -53,6 +54,12 @@ onMounted(() => {
             );
         }
     }
+    stopError = router.on('error', () => {
+        void nextTick(() => {
+            const scope = document.querySelector('dialog[open]') ?? main.value;
+            shake(scope?.querySelector('form, [role=alert]') ?? null);
+        });
+    });
     stopStart = router.on('start', ({ detail: { visit } }) => {
         if (visit.prefetch || visit.async || visit.method !== 'get') return;
         navigating.value = true;
@@ -72,13 +79,14 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
     clearTimeout(timer);
+    stopError?.();
     stopStart?.();
     stopFinish?.();
 });
 </script>
 
 <template>
-    <div class="flex min-h-screen flex-col">
+    <div class="flex min-h-screen flex-col" @invalid.capture="shake($event.target)">
         <header class="bg-hero text-hero-text">
             <div
                 class="container-page grid grid-cols-[1fr_auto] items-center gap-y-3 border-b border-hero-divider py-4 min-[801px]:h-[88px] min-[801px]:grid-cols-[1fr_auto_1fr] min-[801px]:py-0"

@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import SaveButton from '@/components/SaveButton.vue';
+import { showSaved } from '@/lib/motion';
 import { useForm } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
-import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import MoneyInput from '@/components/MoneyInput.vue';
 import { formatBRL } from '@/lib/format';
 import { money, valuesHidden } from '@/lib/privacy';
@@ -38,7 +39,8 @@ function submit() {
         notes: data.notes.trim() || null,
     })).post(`/meal-cards/${props.cardId}/entries`, {
         preserveScroll: true,
-        onSuccess: () => {
+        onSuccess: async () => {
+            await showSaved();
             notify(toastByOperation[props.operation]);
             emit('saved');
         },
@@ -110,15 +112,7 @@ function submit() {
             </li>
         </ul>
         <div class="flex flex-wrap gap-2">
-            <button
-                type="submit"
-                :disabled="form.processing"
-                :aria-busy="form.processing || undefined"
-                class="btn btn-action min-h-11"
-            >
-                <LoadingSpinner v-if="form.processing" />
-                {{ form.processing ? 'Salvando…' : `Salvar ${entryKinds[operation].toLowerCase()}` }}
-            </button>
+            <SaveButton :form="form" :label="`Salvar ${entryKinds[operation].toLowerCase()}`" class="min-h-11" />
             <button type="button" class="btn btn-control min-h-11" @click="emit('cancel')">Cancelar</button>
         </div>
     </form>

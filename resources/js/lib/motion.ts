@@ -22,3 +22,16 @@ export function dismissSheet(distance: number, velocity: number, height: number)
 export function dragOffset(distance: number) {
     return distance < 0 ? -Math.min(Math.sqrt(-distance) * 2, 32) : distance;
 }
+
+// Deixa o check visível antes da desmontagem. Escape e o botão Fechar continuam disponíveis.
+export async function showSaved() {
+    if (!reducedMotion()) await new Promise<void>((resolve) => setTimeout(resolve, 220));
+}
+
+export function shake(target: EventTarget | null) {
+    if (!(target instanceof HTMLElement) || reducedMotion()) return;
+    target.animate?.(
+        [0, -5, 4, -3, 2, 0].map((x) => ({ transform: `translateX(${x}px)` })),
+        { duration: 230, easing: 'ease-out' },
+    );
+}
