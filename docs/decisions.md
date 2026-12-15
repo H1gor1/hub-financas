@@ -152,6 +152,13 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | Movimentação nova restaura o ativo excluído com o mesmo código. A conferência de Posição soma quantidades por código em maiúsculas e considera apenas ativos não excluídos. | O código é único e as quantidades da B3 podem estar distribuídas entre várias corretoras. |
 | 14/12/2026 | Após a autenticação, `/` redireciona para `/portfolio`. | A carteira é a tela inicial e reúne a navegação do painel. |
 
+## Correções pós-deploy
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | Na Posição B3, Renda Fixa usa `Código`, `Preço Atualizado CURVA` e `Valor Atualizado CURVA`. Ações, ETF e fundos mantêm as colunas de negociação e fechamento. | A curva acompanha o título mantido até o vencimento com menos oscilação. Quando a B3 informa `-`, o preço ou valor fica ausente, sem recorrer a MTM ou FECHAMENTO. |
+| 14/12/2026 | Importar as abas conhecidas com cabeçalho completo. Na prévia, listar as abas ignoradas e indicar a coluna faltante em cada aba incompleta. Recusar o arquivo se nenhuma aba tiver formato válido. | Uma mudança de cabeçalho não impede a conferência das demais posições. O usuário vê o que ficou de fora antes da confirmação. |
+
 ## Pedidos do usuário em 14/12/2026 (18:45)
 
 | Data | Decisão | Por quê |

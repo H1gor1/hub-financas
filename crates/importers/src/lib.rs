@@ -34,6 +34,8 @@ pub enum ImportError {
     MissingColumn(String),
     #[error("a planilha não tem nenhuma aba")]
     NoSheet,
+    #[error("nenhuma aba de Posição B3 com cabeçalho válido. Abas ignoradas: {0}")]
+    NoPositionSheet(String),
 }
 
 /// Erro que invalida só uma linha (as demais continuam).
