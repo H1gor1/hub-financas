@@ -1,0 +1,170 @@
+<script setup lang="ts">
+import { router, useForm } from '@inertiajs/vue3';
+import { computed, ref } from 'vue';
+
+import { diffFields, type Account, type Institution } from '@/lib/catalog';
+import { accountKinds } from '@/lib/labels';
+
+const props = defineProps<{
+    account?: Account | null;
+    institutions: Institution[];
+    defaultInstitutionId?: number | null;
+}>();
+
+const emit = defineEmits<{ saved: []; cancel: [] }>();
+
+const form = useForm({
+    institution_id: props.account?.institution_id ?? props.defaultInstitutionId ?? props.institutions[0]?.id ?? 0,
+    name: props.account?.name ?? '',
+    kind: props.account?.kind ?? 'checking',
+    currency: props.account?.currency ?? 'BRL',
+    notes: props.account?.notes ?? '',
+});
+
+const confirmingDelete = ref(false);
+const deleting = ref(false);
+
+const knownFields = new Set(['institution_id', 'name', 'kind', 'currency', 'notes']);
+const otherErrors = computed(() =>
+    Object.entries(form.errors)
+        .filter(([field]) => !knownFields.has(field))
+        .map(([, message]) => message),
+);
+
+function submit() {
+    const payload = {
+        name: form.name.trim(),
+        kind: form.kind,
+        currency: form.currency.trim().toUpperCase(),
+        notes: form.notes.trim() || null,
+    };
+    const options = { preserveScroll: true, onSuccess: () => emit('saved') };
+
+    if (props.account) {
+        const original = {
+            name: props.account.name,
+            kind: props.account.kind,
+            currency: props.account.currency,
+            notes: props.account.notes ?? null,
+        };
+        const changes = diffFields(original, payload);
+        if (!Object.keys(changes).length) {
+            emit('saved');
+            return;
+        }
+        form.transform(() => changes).patch(`/accounts/${props.account.id}`, options);
+    } else {
+        form.transform(() => ({
+            institution_id: Number(form.institution_id),
+            ...payload,
+        })).post('/accounts', options);
+    }
+}
+
+function remove() {
+    if (!props.account) return;
+    deleting.value = true;
+    router.delete(`/accounts/${props.account.id}`, {
+        preserveScroll: true,
+        onSuccess: () => emit('saved'),
+        onFinish: () => {
+            deleting.value = false;
+        },
+    });
+}
+</script>
+
+<template>
+    <form class="dialog-form" @submit.prevent="submit">
+        <label v-if="!account">
+            Instituição
+            <select v-model="form.institution_id" class="field" required :aria-invalid="!!form.errors.institution_id">
+                <option v-for="inst in institutions" :key="inst.id" :value="inst.id">{{ inst.name }}</option>
+            </select>
+            <span v-if="form.errors.institution_id" role="alert" class="text-sm text-negative">{{
+                form.errors.institution_id
+            }}</span>
+        </label>
+
+        <label>
+            Nome da conta
+            <input
+                v-model="form.name"
+                class="field"
+                required
+                maxlength="120"
+                placeholder="Ex.: Conta corrente, Caixinha, Corretora"
+                :aria-invalid="!!form.errors.name"
+            />
+            <span v-if="form.errors.name" role="alert" class="text-sm text-negative">{{ form.errors.name }}</span>
+        </label>
+
+        <div class="grid grid-cols-1 gap-[18px] min-[420px]:grid-cols-[1fr_110px]">
+            <label>
+                Tipo
+                <select v-model="form.kind" class="field" :aria-invalid="!!form.errors.kind">
+                    <option v-for="(label, value) in accountKinds" :key="value" :value="value">{{ label }}</option>
+                </select>
+                <span v-if="form.errors.kind" role="alert" class="text-sm text-negative">{{ form.errors.kind }}</span>
+            </label>
+
+            <label>
+                Moeda
+                <input
+                    v-model="form.currency"
+                    class="field uppercase"
+                    required
+                    minlength="3"
+                    maxlength="3"
+                    placeholder="BRL"
+                    :aria-invalid="!!form.errors.currency"
+                />
+                <span v-if="form.errors.currency" role="alert" class="text-sm text-negative">{{
+                    form.errors.currency
+                }}</span>
+            </label>
+        </div>
+
+        <label>
+            Observações (opcional)
+            <textarea
+                v-model="form.notes"
+                class="field"
+                rows="2"
+                maxlength="2000"
+                placeholder="Detalhes adicionais sobre esta conta"
+                :aria-invalid="!!form.errors.notes"
+            />
+            <span v-if="form.errors.notes" role="alert" class="text-sm text-negative">{{ form.errors.notes }}</span>
+        </label>
+
+        <p v-for="message in otherErrors" :key="message" role="alert" class="text-sm text-negative">{{ message }}</p>
+
+        <div class="flex flex-col gap-2">
+            <button type="submit" :disabled="form.processing" class="btn btn-action w-full">
+                {{ account ? 'Salvar alterações' : 'Criar conta' }}
+            </button>
+            <button type="button" class="btn btn-control w-full" @click="emit('cancel')">Cancelar</button>
+        </div>
+    </form>
+
+    <div v-if="account" class="mt-6 border-t border-divider pt-5">
+        <template v-if="confirmingDelete">
+            <p class="mb-3 text-sm text-ink">
+                Excluir a conta <strong>{{ account.name }}</strong>? O histórico de transações já registradas é
+                preservado.
+            </p>
+            <div class="flex flex-wrap gap-2">
+                <button type="button" :disabled="deleting" class="btn btn-action min-h-11" @click="remove">
+                    Confirmar exclusão
+                </button>
+                <button type="button" class="btn btn-control min-h-11" @click="confirmingDelete = false">
+                    Cancelar
+                </button>
+            </div>
+        </template>
+        <button v-else type="button" class="btn btn-control min-h-11 text-negative" @click="confirmingDelete = true">
+            Excluir conta
+        </button>
+    </div>
+</template>
