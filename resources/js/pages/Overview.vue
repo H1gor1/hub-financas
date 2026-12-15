@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RollingValue from '@/components/RollingValue.vue';
 import { Link } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import HeroSummary from '@/components/HeroSummary.vue';
@@ -36,7 +37,7 @@ const estimated = computed(() => points.value.some((p) => p.estimated));
                 <template v-if="points.length >= 2">
                     <span :class="delta > 0 ? 'text-hero-gain' : delta < 0 ? 'text-hero-loss' : 'text-hero-label'">
                         {{ delta > 0 ? '↗' : delta < 0 ? '↘' : '' }}
-                        {{ money(formatSigned(String(delta), 'money').replace(/^([+−])/, '$1 ')) }}
+                        <RollingValue :text="money(formatSigned(String(delta), 'money').replace(/^([+−])/, '$1 '))" />
                         <template v-if="start > 0"> ({{ formatPct(String(Math.abs(delta / start)), 2) }})</template>
                     </span> <small>{{ periods[period] }}</small>
                 </template>

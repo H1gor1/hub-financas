@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RollingValue from '@/components/RollingValue.vue';
 import { Link } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
@@ -84,22 +85,26 @@ function closeForm() {
                         <dl class="grid grid-cols-2 gap-x-3 gap-y-6 text-sm">
                             <div>
                                 <dt class="text-hero-muted">Recargas do mês</dt>
-                                <dd class="mt-1 text-base font-semibold">{{ money(formatBRL(summary.received)) }}</dd>
+                                <dd class="mt-1 text-base font-semibold">
+                                    <RollingValue :text="money(formatBRL(summary.received))" />
+                                </dd>
                             </div>
                             <div>
                                 <dt class="text-hero-muted">Gasto líquido do mês</dt>
-                                <dd class="mt-1 text-base font-semibold">{{ money(formatBRL(summary.spent)) }}</dd>
+                                <dd class="mt-1 text-base font-semibold">
+                                    <RollingValue :text="money(formatBRL(summary.spent))" />
+                                </dd>
                             </div>
                             <div>
                                 <dt class="text-hero-muted">Gasto médio por dia</dt>
                                 <dd class="mt-1 text-base font-semibold">
-                                    {{ money(formatBRL(summary.daily_average)) }}
+                                    <RollingValue :text="money(formatBRL(summary.daily_average))" />
                                 </dd>
                             </div>
                             <div v-if="summary.recharge">
                                 <dt class="text-hero-muted">Disponível por dia</dt>
                                 <dd class="mt-1 text-base font-semibold">
-                                    {{ money(formatBRL(summary.recharge.daily_budget)) }}
+                                    <RollingValue :text="money(formatBRL(summary.recharge.daily_budget))" />
                                 </dd>
                                 <dd class="text-hero-muted">
                                     Até {{ formatDate(summary.recharge.next_on) }} ·
@@ -111,9 +116,9 @@ function closeForm() {
                             v-if="summary.recharge?.overdue_amount && summary.recharge.projected_balance !== null"
                             class="mt-5 max-w-xl border-t border-hero-divider pt-4 text-sm text-hero-label"
                         >
-                            Faltam {{ money(formatBRL(summary.recharge.overdue_amount)) }} da recarga deste mês. No
-                            ritmo atual, o saldo projetado antes da próxima data de recarga é
-                            {{ money(formatBRL(summary.recharge.projected_balance)) }}.
+                            Faltam <RollingValue :text="money(formatBRL(summary.recharge.overdue_amount))" /> da recarga
+                            deste mês. No ritmo atual, o saldo projetado antes da próxima data de recarga é
+                            <RollingValue :text="money(formatBRL(summary.recharge.projected_balance))" />.
                         </p>
                     </div>
                 </template>
@@ -124,6 +129,7 @@ function closeForm() {
             <div class="flex flex-wrap items-center gap-2">
                 <Link
                     v-for="item in cards"
+                    data-stagger
                     :key="item.id"
                     :href="`/meal-cards/${item.id}`"
                     :aria-current="item.id === card?.id ? 'page' : undefined"

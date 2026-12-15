@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RollingValue from '@/components/RollingValue.vue';
 import { Link } from '@inertiajs/vue3';
 import { ref } from 'vue';
 import { change, type Holding, type Prices } from '@/lib/dashboard';
@@ -52,7 +53,10 @@ function variation(prices: string[]) {
                 />
             </svg>
             <span class="record-value">
-                <strong>{{ item.market_value === null ? 'Sem preço' : money(formatBRL(item.market_value)) }}</strong>
+                <strong
+                    ><RollingValue
+                        :text="item.market_value === null ? 'Sem preço' : money(formatBRL(item.market_value))"
+                /></strong>
                 <small
                     v-if="prices[item.asset_id]?.length >= 2"
                     :class="Number(change(prices[item.asset_id])) < 0 ? 'text-negative' : 'text-positive'"

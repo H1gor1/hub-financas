@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RollingValue from '@/components/RollingValue.vue';
 import { computed, ref } from 'vue';
 
 import AccountForm from '@/components/accounts/AccountForm.vue';
@@ -170,6 +171,7 @@ function isForeignCurrency(currency: string): boolean {
             <div v-else class="space-y-6">
                 <article
                     v-for="group in grouped.groups"
+                    data-stagger
                     :key="group.institution.id"
                     class="overflow-hidden rounded-[20px] border border-divider"
                 >
@@ -250,10 +252,13 @@ function isForeignCurrency(currency: string): boolean {
                                     :class="
                                         account.balance === null
                                             ? 'font-medium text-secondary'
-                                            : 'num text-[17px] max-[800px]:text-[15px]'
+                                            : [
+                                                  'num text-[17px] max-[800px]:text-[15px]',
+                                                  { 'text-negative': !valuesHidden && Number(account.balance) < 0 },
+                                              ]
                                     "
                                 >
-                                    {{ displayBalance(account) }}
+                                    <RollingValue :text="displayBalance(account)" />
                                 </strong>
                                 <small v-if="isForeignCurrency(account.currency)">
                                     {{ account.currency.toUpperCase() }}
@@ -287,10 +292,13 @@ function isForeignCurrency(currency: string): boolean {
                                     :class="
                                         account.balance === null
                                             ? 'font-medium text-secondary'
-                                            : 'num text-[17px] max-[800px]:text-[15px]'
+                                            : [
+                                                  'num text-[17px] max-[800px]:text-[15px]',
+                                                  { 'text-negative': !valuesHidden && Number(account.balance) < 0 },
+                                              ]
                                     "
                                 >
-                                    {{ displayBalance(account) }}
+                                    <RollingValue :text="displayBalance(account)" />
                                 </strong>
                                 <small v-if="isForeignCurrency(account.currency)">
                                     {{ account.currency.toUpperCase() }}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RollingValue from '@/components/RollingValue.vue';
 import { useForm, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import HeroSummary from '@/components/HeroSummary.vue';
@@ -52,13 +53,13 @@ const allocation = computed(() => {
         <template #summary>
             <HeroSummary label="Total investido" :value="summary.market_value">
                 <span :class="result > 0 ? 'text-hero-gain' : result < 0 ? 'text-hero-loss' : 'text-hero-label'">
-                    {{ money(formatSigned(summary.result, 'money')) }}
+                    <RollingValue :text="money(formatSigned(summary.result, 'money'))" />
                     <template v-if="summary.result_pct">
                         ({{ formatSigned(summary.result_pct, 'percent', 2) }})</template
                     >
-                </span> <small>sobre {{ money(formatBRL(summary.total_cost)) }} de custo</small>
+                </span> <small>sobre <RollingValue :text="money(formatBRL(summary.total_cost))" /> de custo</small>
                 <small v-if="Number(summary.unpriced_cost)" class="mt-1 block"
-                    >Sem preço · {{ money(formatBRL(summary.unpriced_cost)) }} fora do total</small
+                    >Sem preço · <RollingValue :text="money(formatBRL(summary.unpriced_cost))" /> fora do total</small
                 >
                 <template #actions>
                     <a

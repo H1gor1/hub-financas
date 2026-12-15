@@ -4,6 +4,7 @@
 import { Link, router, usePage } from '@inertiajs/vue3';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
+import { reducedMotion, staggerDelay } from '@/lib/motion';
 import BrandMark from '@/components/BrandMark.vue';
 import MoreMenu from '@/components/MoreMenu.vue';
 import PrivacyToggle from '@/components/PrivacyToggle.vue';
@@ -24,10 +25,30 @@ const isActive = (href: string) =>
     page.url === href || page.url.startsWith(`${href}/`) || page.url.startsWith(`${href}?`);
 const dark = computed(() => theme.value === 'dark');
 
+const main = ref<HTMLElement>();
 const navigating = ref(false);
 let stopStart: (() => void) | undefined;
 let stopFinish: (() => void) | undefined;
 onMounted(() => {
+    if (!reducedMotion()) {
+        const rows = main.value?.querySelectorAll<HTMLElement>('.record, [data-stagger]');
+        for (const [index, row] of (rows ?? []).entries()) {
+            const delay = staggerDelay(index);
+            if (delay === null || !row.animate) break;
+            row.animate(
+                [
+                    { opacity: 0, transform: 'translateY(8px)' },
+                    { opacity: 1, transform: 'none' },
+                ],
+                {
+                    delay,
+                    duration: 180,
+                    easing: 'ease-out',
+                    fill: 'backwards',
+                },
+            );
+        }
+    }
     stopStart = router.on('start', () => {
         navigating.value = true;
     });
@@ -130,6 +151,7 @@ onBeforeUnmount(() => {
         </header>
 
         <main
+            ref="main"
             class="container-page flex-1 py-12 transition-opacity duration-150 max-[800px]:py-8"
             :class="{ 'opacity-80': navigating }"
             :aria-busy="navigating || undefined"
