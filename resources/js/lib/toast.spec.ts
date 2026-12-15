@@ -22,14 +22,9 @@ describe('toast', () => {
         expect(toasts.value).toHaveLength(0);
     });
 
-    it('evita duplicar mensagens idênticas e limita a pilha', () => {
-        notify('Salvo');
-        notify('Salvo');
-        expect(toasts.value).toHaveLength(1);
-
+    it('substitui o aviso anterior ao disparar um novo', () => {
         notify('Um');
         notify('Dois');
-        notify('Três');
-        expect(toasts.value.map((t) => t.message)).toEqual(['Um', 'Dois', 'Três']);
+        expect(toasts.value.map((t) => t.message)).toEqual(['Dois']);
     });
 });

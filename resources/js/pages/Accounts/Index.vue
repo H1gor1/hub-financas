@@ -116,7 +116,12 @@ function isForeignCurrency(currency: string): boolean {
                     }}
                 </small>
                 <template #actions>
-                    <button type="button" class="primary-action" aria-haspopup="dialog" @click="openNewAccount()">
+                    <button
+                        type="button"
+                        class="primary-action max-[440px]:!px-4 max-[440px]:text-[14px]"
+                        aria-haspopup="dialog"
+                        @click="openNewAccount()"
+                    >
                         <svg
                             width="20"
                             height="20"
@@ -132,7 +137,7 @@ function isForeignCurrency(currency: string): boolean {
                     </button>
                     <button
                         type="button"
-                        class="btn h-[49px] bg-hero-control text-hero-text"
+                        class="btn h-[49px] bg-hero-control text-hero-text max-[440px]:!px-3.5 max-[440px]:text-[13px]"
                         aria-haspopup="dialog"
                         @click="openNewInstitution()"
                     >

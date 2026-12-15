@@ -29,14 +29,13 @@ export function notify(message: string, tone: ToastTone = 'success', durationMs 
     const text = message.trim();
     if (!text) return 0;
 
-    // Evita empilhar avisos idênticos consecutivos.
-    const existing = items.value.find((item) => item.message === text && item.tone === tone);
-    if (existing) {
-        dismissToast(existing.id);
+    // Substitui o aviso anterior para evitar pilha excessiva no celular.
+    for (const current of items.value) {
+        dismissToast(current.id);
     }
 
     const id = nextId++;
-    items.value = [...items.value.slice(-2), { id, message: text, tone }];
+    items.value = [{ id, message: text, tone }];
 
     if (durationMs > 0) {
         timers.set(
