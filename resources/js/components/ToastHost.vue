@@ -20,7 +20,7 @@ watch(
     <div
         aria-live="polite"
         aria-atomic="true"
-        class="pointer-events-none fixed inset-x-0 bottom-5 z-50 flex flex-col items-center gap-2 px-4"
+        class="toast-host pointer-events-none fixed inset-x-0 bottom-5 z-50 flex flex-col items-center gap-2 px-4"
     >
         <TransitionGroup name="toast">
             <div
@@ -40,7 +40,7 @@ watch(
                     stroke-width="2.2"
                     stroke-linecap="round"
                     stroke-linejoin="round"
-                    class="shrink-0"
+                    class="success-mark shrink-0"
                     aria-hidden="true"
                 >
                     <path d="m4.5 10.5 3.5 3.5 7.5-8" />
@@ -48,7 +48,7 @@ watch(
                 <span class="min-w-0 leading-snug">{{ item.message }}</span>
                 <button
                     type="button"
-                    class="-mr-1.5 grid size-7 shrink-0 place-items-center rounded-full opacity-75 transition-opacity hover:opacity-100"
+                    class="-mr-1.5 grid size-11 shrink-0 place-items-center rounded-full opacity-75 transition-opacity hover:opacity-100"
                     aria-label="Fechar aviso"
                     @click="dismissToast(item.id)"
                 >

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RollingValue from '@/components/RollingValue.vue';
 import { computed, ref } from 'vue';
 
 import AccountForm from '@/components/accounts/AccountForm.vue';
@@ -159,7 +160,7 @@ function isForeignCurrency(currency: string): boolean {
                 </p>
                 <button
                     type="button"
-                    class="btn btn-action mt-6 min-h-11"
+                    class="btn btn-control mt-6 min-h-11"
                     aria-haspopup="dialog"
                     @click="openNewInstitution()"
                 >
@@ -167,9 +168,11 @@ function isForeignCurrency(currency: string): boolean {
                 </button>
             </div>
 
-            <div v-else class="space-y-6">
+            <TransitionGroup tag="div" class="relative space-y-6" name="records">
                 <article
                     v-for="group in grouped.groups"
+                    data-stagger
+                    :data-record="`/institutions/${group.institution.id}`"
                     :key="group.institution.id"
                     class="overflow-hidden rounded-[20px] border border-divider"
                 >
@@ -232,10 +235,11 @@ function isForeignCurrency(currency: string): boolean {
                         </button>
                     </div>
 
-                    <div v-else>
+                    <TransitionGroup name="records" tag="div" class="relative">
                         <button
                             v-for="account in group.accounts"
                             :key="account.id"
+                            :data-record="`/accounts/${account.id}`"
                             type="button"
                             class="row record card-row"
                             aria-haspopup="dialog"
@@ -250,10 +254,13 @@ function isForeignCurrency(currency: string): boolean {
                                     :class="
                                         account.balance === null
                                             ? 'font-medium text-secondary'
-                                            : 'num text-[17px] max-[800px]:text-[15px]'
+                                            : [
+                                                  'num text-[17px] max-[800px]:text-[15px]',
+                                                  { 'text-negative': !valuesHidden && Number(account.balance) < 0 },
+                                              ]
                                     "
                                 >
-                                    {{ displayBalance(account) }}
+                                    <RollingValue :text="displayBalance(account)" />
                                 </strong>
                                 <small v-if="isForeignCurrency(account.currency)">
                                     {{ account.currency.toUpperCase() }}
@@ -261,18 +268,23 @@ function isForeignCurrency(currency: string): boolean {
                             </span>
                             <span class="shrink-0 text-secondary" aria-hidden="true">›</span>
                         </button>
-                    </div>
+                    </TransitionGroup>
                 </article>
 
-                <article v-if="grouped.orphans.length" class="overflow-hidden rounded-[20px] border border-divider">
+                <article
+                    key="orphans"
+                    v-if="grouped.orphans.length"
+                    class="overflow-hidden rounded-[20px] border border-divider"
+                >
                     <header class="border-b border-divider px-5 py-4 max-[800px]:px-4">
                         <h2 class="text-[16px] font-semibold tracking-[-0.4px]">Sem instituição</h2>
                         <p class="mt-0.5 text-[13px] text-secondary">Contas cuja instituição foi excluída</p>
                     </header>
-                    <div>
+                    <TransitionGroup name="records" tag="div" class="relative">
                         <button
                             v-for="account in grouped.orphans"
                             :key="account.id"
+                            :data-record="`/accounts/${account.id}`"
                             type="button"
                             class="row record card-row"
                             aria-haspopup="dialog"
@@ -287,10 +299,13 @@ function isForeignCurrency(currency: string): boolean {
                                     :class="
                                         account.balance === null
                                             ? 'font-medium text-secondary'
-                                            : 'num text-[17px] max-[800px]:text-[15px]'
+                                            : [
+                                                  'num text-[17px] max-[800px]:text-[15px]',
+                                                  { 'text-negative': !valuesHidden && Number(account.balance) < 0 },
+                                              ]
                                     "
                                 >
-                                    {{ displayBalance(account) }}
+                                    <RollingValue :text="displayBalance(account)" />
                                 </strong>
                                 <small v-if="isForeignCurrency(account.currency)">
                                     {{ account.currency.toUpperCase() }}
@@ -298,9 +313,9 @@ function isForeignCurrency(currency: string): boolean {
                             </span>
                             <span class="shrink-0 text-secondary" aria-hidden="true">›</span>
                         </button>
-                    </div>
+                    </TransitionGroup>
                 </article>
-            </div>
+            </TransitionGroup>
         </section>
 
         <PanelDialog v-if="dialog" :title="dialogTitle" @close="closeDialog">

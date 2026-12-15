@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import SaveButton from '@/components/SaveButton.vue';
+import { showSaved } from '@/lib/motion';
 import { Link, useForm } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
 import DecimalInput from '@/components/DecimalInput.vue';
-import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import MoneyInput from '@/components/MoneyInput.vue';
 import type { Entry, Options } from '@/lib/dashboard';
 import { investmentKinds, transactionKinds } from '@/lib/labels';
@@ -49,8 +50,9 @@ function save() {
         if (!Object.keys(fields).length) return emit('close');
         form.transform(() => fields).patch(`/transactions/${entry.id}`, {
             preserveScroll: true,
-            onSuccess: () => {
-                notify('Transação atualizada');
+            onSuccess: async () => {
+                await showSaved();
+                notify(`Transação atualizada · ${kinds[form.kind]}`);
                 emit('close');
             },
         });
@@ -62,8 +64,9 @@ function save() {
             asset_id: cashOnly.value ? null : form.asset_id || null,
         })).post('/transactions', {
             preserveScroll: true,
-            onSuccess: () => {
-                notify('Transação registrada');
+            onSuccess: async () => {
+                await showSaved();
+                notify(`Transação registrada · ${kinds[form.kind]}`);
                 emit('close');
             },
         });
@@ -122,15 +125,7 @@ function save() {
                     placeholder="Como identificar esta transação?"
             /></label>
             <p v-for="error in otherErrors" :key="error" class="text-sm text-negative" role="alert">{{ error }}</p>
-            <button
-                type="submit"
-                :disabled="form.processing"
-                :aria-busy="form.processing || undefined"
-                class="btn btn-action"
-            >
-                <LoadingSpinner v-if="form.processing" />
-                {{ form.processing ? 'Salvando…' : 'Salvar transação' }}
-            </button>
+            <SaveButton :form="form" :label="'Salvar transação'" />
         </form>
     </PanelDialog>
 </template>

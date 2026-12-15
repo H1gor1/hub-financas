@@ -495,3 +495,35 @@ async fn last_run(job: &str) -> JobRun {
         .unwrap()
         .unwrap()
 }
+
+#[laravel::test(app = configured)]
+async fn portfolio_status_only_shares_latest_sync_counts_with_proxy_user(app: Application) {
+    app.get("/portfolio/status").await.assert_unauthorized();
+    create!(JobRun {
+        job: "sync_brapi_quotes"
+    })
+    .await
+    .unwrap();
+    create!(JobRun {
+        job: "sync_brapi_quotes",
+        status: JobStatus::Succeeded,
+        stats: serde_json::json!({"saved":3, "notice":"private", "failed_symbols":{"AAA3":"private"}})
+    })
+    .await
+    .unwrap();
+    create!(JobRun {
+        job: "sync_okx",
+        stats: serde_json::json!({"okx_uid":"private", "pending_conversion":[{}]})
+    })
+    .await
+    .unwrap();
+
+    let response = via_proxy(app.get("/portfolio/status")).await;
+    response.assert_ok();
+    let body: serde_json::Value = response.json();
+    assert_eq!(body["quotes"]["saved"], 3);
+    assert_eq!(body["quotes"]["failed"], 1);
+    assert_eq!(body["okx"]["pending"], 1);
+    assert_eq!(body["okx"]["status"], "running");
+    assert!(!body.to_string().contains("private"));
+}

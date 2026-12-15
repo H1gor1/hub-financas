@@ -32,7 +32,7 @@ const input = 'field';
             action="/imports"
             method="post"
             class="mb-10 flex max-w-xl flex-col gap-[18px]"
-            #default="{ errors, processing }"
+            #default="{ errors, processing, progress }"
         >
             <label class="field-label">
                 Tipo de planilha
@@ -58,9 +58,17 @@ const input = 'field';
                 class="btn btn-action min-h-11 self-start"
             >
                 <LoadingSpinner v-if="processing" />
-                {{ processing ? 'Lendo planilha…' : 'Ver prévia' }}
+                <span aria-live="polite">{{
+                    !processing
+                        ? 'Ver prévia'
+                        : (progress?.percentage ?? 0) < 100
+                          ? `Enviando planilha… ${progress?.percentage ?? 0}%`
+                          : 'Conferindo planilha…'
+                }}</span>
             </button>
-            <p v-for="(message, field) in errors" :key="field" class="text-xs text-negative">{{ message }}</p>
+            <p v-for="(message, field) in errors" :key="field" role="alert" class="text-xs text-negative">
+                {{ message }}
+            </p>
         </Form>
 
         <h2 class="section-title">Importações recentes</h2>

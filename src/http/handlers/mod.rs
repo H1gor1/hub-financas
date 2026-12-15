@@ -10,5 +10,6 @@ pub mod okx;
 pub mod overview;
 pub mod portfolio;
 pub mod portfolio_exports;
+pub mod portfolio_status;
 pub mod quotes;
 pub mod transactions;

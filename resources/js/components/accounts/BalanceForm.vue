@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import SaveButton from '@/components/SaveButton.vue';
+import { showSaved } from '@/lib/motion';
 import { useForm } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
-import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import MoneyInput from '@/components/MoneyInput.vue';
 import { balanceOperations, type BalanceOperation } from '@/lib/labels';
 import { valuesHidden } from '@/lib/privacy';
@@ -56,7 +57,8 @@ function submit() {
         notes: data.notes.trim() || null,
     })).post(`/accounts/${props.account.id}/balance`, {
         preserveScroll: true,
-        onSuccess: () => {
+        onSuccess: async () => {
+            await showSaved();
             form.reset('amount', 'notes');
             notify(toastMessages[operation]);
             emit('saved');
@@ -72,7 +74,13 @@ function submit() {
     </div>
 
     <form v-else class="dialog-form" @submit.prevent="submit">
-        <div role="group" aria-label="Tipo de movimentação" class="grid grid-cols-3 gap-2 max-[380px]:gap-1.5">
+        <div
+            role="group"
+            aria-label="Tipo de movimentação"
+            class="segments"
+            :style="{ '--index': Object.keys(balanceOperations).indexOf(form.operation) }"
+        >
+            <span class="selection" aria-hidden="true"><span :key="form.operation" /></span>
             <button
                 v-for="(label, op) in balanceOperations"
                 :key="op"
@@ -132,15 +140,12 @@ function submit() {
         <p v-for="message in otherErrors" :key="message" role="alert" class="text-sm text-negative">{{ message }}</p>
 
         <div class="flex flex-col gap-2">
-            <button
-                type="submit"
-                :disabled="form.processing"
-                :aria-busy="form.processing || undefined"
-                class="btn btn-action w-full"
-            >
-                <LoadingSpinner v-if="form.processing" />
-                {{ form.processing ? 'Registrando…' : `Registrar ${balanceOperations[form.operation].toLowerCase()}` }}
-            </button>
+            <SaveButton
+                :form="form"
+                :label="`Registrar ${balanceOperations[form.operation].toLowerCase()}`"
+                class="w-full"
+                pending="Registrando…"
+            />
             <button type="button" class="btn btn-control w-full" @click="emit('cancel')">Voltar</button>
         </div>
     </form>
