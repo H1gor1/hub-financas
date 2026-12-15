@@ -159,6 +159,17 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | Na Posição B3, Renda Fixa usa `Código`, `Preço Atualizado CURVA` e `Valor Atualizado CURVA`. Ações, ETF e fundos mantêm as colunas de negociação e fechamento. | A curva acompanha o título mantido até o vencimento com menos oscilação. Quando a B3 informa `-`, o preço ou valor fica ausente, sem recorrer a MTM ou FECHAMENTO. |
 | 14/12/2026 | Importar as abas conhecidas com cabeçalho completo. Na prévia, listar as abas ignoradas e indicar a coluna faltante em cada aba incompleta. Recusar o arquivo se nenhuma aba tiver formato válido. | Uma mudança de cabeçalho não impede a conferência das demais posições. O usuário vê o que ficou de fora antes da confirmação. |
 
+## Fase 2 — UX da Visão geral
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | A marca e `/` abrem Visão geral. Investimentos e Transações completam a navegação principal. O menu de reticências reúne Contas, Ativos e Importar. | A primeira tela mostra os quatro maiores investimentos por valor e os quatro lançamentos mais recentes, ordenados por data e depois por ID. |
+| 14/12/2026 | Patrimônio total soma o valor de mercado dos ativos com preço e o dinheiro nas contas não excluídas. O custo sem preço aparece separado. | O total deve conferir com Investimentos e com o saldo em dinheiro, calculado pelos lançamentos de caixa. |
+| 14/12/2026 | A série usa posições diárias consolidadas, o último preço da Posição B3 disponível até cada data e o caixa acumulado. Se faltar preço, a série usa o custo daquele ativo e sinaliza a estimativa. | A variação compara as pontas da série, incluindo aportes e resgates. Não representa rentabilidade. A estimativa pode terminar acima do total quando há ativos sem preço. |
+| 14/12/2026 | O gráfico SVG abre em 6M e recorta os dados por calendário. Mantém o último valor conhecido nas bordas do período, sem criar saldo anterior ao primeiro registro. Os minigráficos exigem dois preços e a variação compara os dois mais recentes. | As importações são esporádicas. Dias sem dados não indicam perda de patrimônio. |
+| 14/12/2026 | As telas principais usam listas e formulários. Até 800 px, os cadastros também usam listas e edição em diálogo. A grade é carregada sob demanda no desktop. | Permite consultar e editar sem rolagem lateral. A busca e os filtros de Transações mantêm o limite anterior de 500 lançamentos. |
+| 14/12/2026 | O olho mascara dinheiro e quantidades, oculta os gráficos e suas consultas e bloqueia a edição de valores ocultos. Percentuais textuais continuam visíveis. | Evita revelar dados financeiros ao abrir detalhes ou mover o ponteiro. |
+
 ## Pedidos do usuário em 14/12/2026 (18:45)
 
 | Data | Decisão | Por quê |

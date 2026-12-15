@@ -14,6 +14,7 @@ use crate::http::actor::Actor;
 use crate::jobs::RecalculatePositions;
 use crate::models::{Account, Asset, Origin, Transaction, TransactionKind};
 use crate::services::balances::CASH_KINDS;
+use crate::services::overview;
 
 #[laravel::input(fills = Transaction)]
 #[validate(anyone)]
@@ -38,7 +39,7 @@ pub struct NewTransaction {
     pub notes: Option<String>,
 }
 
-/// Campos editáveis pela grade (conta, ativo e tipo não mudam: exclua e lance de novo).
+/// Campos editáveis pelo formulário (conta, ativo e tipo não mudam: exclua e lance de novo).
 #[laravel::input(fills = Transaction)]
 #[validate(anyone)]
 pub struct EditTransaction {
@@ -74,27 +75,13 @@ impl EditTransaction {
 }
 
 pub async fn index() -> laravel::Result<Page> {
-    let transactions = Transaction::query()
-        .filter(Transaction::deleted_at.is_null())
-        .order_by(Transaction::trade_date.desc())
-        .order_by(Transaction::id.desc())
-        .limit(500)
-        .get()
-        .await?;
-    let accounts = Account::query()
-        .filter(Account::deleted_at.is_null())
-        .order_by(Account::name)
-        .get()
-        .await?;
-    let assets = Asset::query()
-        .filter(Asset::deleted_at.is_null())
-        .order_by(Asset::symbol)
-        .get()
-        .await?;
-
+    let transactions = overview::transactions(500).await?;
+    let (accounts, assets) = overview::choices().await?;
+    let cash = overview::cash_total(&accounts).await?;
+    let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
     Ok(inertia::render(
         "Transactions/Index",
-        props! { transactions, accounts, assets },
+        props! { transactions, accounts, assets, cash, today },
     ))
 }
 

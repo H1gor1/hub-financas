@@ -3,11 +3,11 @@ import { Form } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
 import BalanceForm from '@/components/accounts/BalanceForm.vue';
-import DataGrid from '@/components/grid/DataGrid.vue';
+import CatalogList from '@/components/CatalogList.vue';
 import type { GridColumn } from '@/components/grid/columns';
 import AppLayout from '@/layouts/AppLayout.vue';
+import { valuesHidden } from '@/lib/privacy';
 import { accountKinds, institutionKinds } from '@/lib/labels';
-import { saveCell } from '@/lib/save-cell';
 
 interface Institution {
     id: number;
@@ -62,24 +62,19 @@ const input = 'field';
     <AppLayout title="Contas e instituições">
         <section class="mb-10">
             <h2 class="section-title">Instituições</h2>
-            <DataGrid
-                :rows="institutions"
-                :columns="institutionColumns"
-                editable
-                @cell-change="(change) => saveCell('institutions', change)"
-            />
+            <CatalogList :rows="institutions" :columns="institutionColumns" resource="institutions" />
             <Form
                 action="/institutions"
                 method="post"
-                class="mt-3 flex flex-wrap gap-2"
+                class="mt-3 flex flex-wrap gap-2 max-[800px]:grid max-[800px]:grid-cols-1 max-[800px]:[&>*]:w-full"
                 #default="{ errors }"
                 reset-on-success
             >
-                <input name="name" placeholder="Nome" :class="input" />
-                <select name="kind" :class="input">
+                <input name="name" aria-label="Nome" placeholder="Nome" :class="input" />
+                <select name="kind" aria-label="Tipo" :class="input">
                     <option v-for="(label, value) in institutionKinds" :key="value" :value="value">{{ label }}</option>
                 </select>
-                <input name="country" value="BR" maxlength="2" class="w-16" :class="input" />
+                <input name="country" aria-label="País" value="BR" maxlength="2" class="w-16" :class="input" />
                 <button type="submit" class="btn btn-action">Adicionar</button>
                 <p v-if="errors.name" class="w-full text-xs text-negative">{{ errors.name }}</p>
             </Form>
@@ -87,27 +82,22 @@ const input = 'field';
 
         <section>
             <h2 class="section-title">Contas</h2>
-            <DataGrid
-                :rows="accountRows"
-                :columns="accountColumns"
-                editable
-                @cell-change="(change) => saveCell('accounts', change)"
-            />
+            <CatalogList :rows="accountRows" :columns="accountColumns" resource="accounts" />
             <Form
                 action="/accounts"
                 method="post"
-                class="mt-3 flex flex-wrap gap-2"
+                class="mt-3 flex flex-wrap gap-2 max-[800px]:grid max-[800px]:grid-cols-1 max-[800px]:[&>*]:w-full"
                 #default="{ errors }"
                 reset-on-success
             >
-                <select name="institution_id" :class="input">
+                <select name="institution_id" aria-label="Instituição" :class="input">
                     <option v-for="i in institutions" :key="i.id" :value="i.id">{{ i.name }}</option>
                 </select>
-                <input name="name" placeholder="Nome da conta" :class="input" />
-                <select name="kind" :class="input">
+                <input name="name" aria-label="Nome" placeholder="Nome da conta" :class="input" />
+                <select name="kind" aria-label="Tipo" :class="input">
                     <option v-for="(label, value) in accountKinds" :key="value" :value="value">{{ label }}</option>
                 </select>
-                <input name="currency" value="BRL" maxlength="3" class="w-20" :class="input" />
+                <input name="currency" aria-label="Moeda" value="BRL" maxlength="3" class="w-20" :class="input" />
                 <button type="submit" class="btn btn-action">Adicionar</button>
                 <p v-for="(message, field) in errors" :key="field" class="w-full text-xs text-negative">
                     {{ message }}
@@ -117,7 +107,8 @@ const input = 'field';
 
         <section v-if="accounts.length" class="mt-10">
             <h2 class="section-title">Movimentar saldo</h2>
-            <BalanceForm :accounts="accounts" />
+            <BalanceForm v-if="!valuesHidden" :accounts="accounts" />
+            <p v-else class="text-secondary">Mostre os valores para movimentar o saldo.</p>
         </section>
     </AppLayout>
 </template>

@@ -5,17 +5,16 @@ import { Link, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
 import BrandMark from '@/components/BrandMark.vue';
-import { valuesHidden } from '@/lib/privacy';
+import PrivacyToggle from '@/components/PrivacyToggle.vue';
+import MoreMenu from '@/components/MoreMenu.vue';
 import { theme, toggleTheme } from '@/lib/theme';
 
 defineProps<{ title: string }>();
 
 const links = [
-    { href: '/portfolio', label: 'Carteira' },
-    { href: '/accounts', label: 'Contas' },
-    { href: '/assets', label: 'Ativos' },
-    { href: '/transactions', label: 'Lançamentos' },
-    { href: '/imports', label: 'Importar' },
+    { href: '/', label: 'Visão geral' },
+    { href: '/portfolio', label: 'Investimentos' },
+    { href: '/transactions', label: 'Transações' },
 ];
 
 const page = usePage();
@@ -31,8 +30,8 @@ const dark = computed(() => theme.value === 'dark');
                 class="container-page grid grid-cols-[1fr_auto] items-center gap-y-3 border-b border-hero-divider py-4 min-[801px]:h-[88px] min-[801px]:grid-cols-[1fr_auto_1fr] min-[801px]:py-0"
             >
                 <Link
-                    href="/portfolio"
-                    class="col-start-1 row-start-1 flex items-center gap-2"
+                    href="/"
+                    class="col-start-1 row-start-1 flex w-fit items-center gap-2"
                     aria-label="Patrimônio — início"
                 >
                     <BrandMark class="h-[33px] w-[34px] max-[800px]:h-[25px] max-[800px]:w-[26px]" />
@@ -41,14 +40,14 @@ const dark = computed(() => theme.value === 'dark');
 
                 <nav
                     aria-label="Navegação principal"
-                    class="col-span-2 col-start-1 row-start-2 -mx-1 flex gap-1 overflow-x-auto [scrollbar-width:none] min-[801px]:col-span-1 min-[801px]:col-start-2 min-[801px]:row-start-1"
+                    class="col-span-2 col-start-1 row-start-2 flex gap-1 max-[800px]:justify-between max-[800px]:gap-0 min-[801px]:col-span-1 min-[801px]:col-start-2 min-[801px]:row-start-1"
                 >
                     <Link
                         v-for="link in links"
                         :key="link.href"
                         :href="link.href"
                         :aria-current="isActive(link.href) ? 'page' : undefined"
-                        class="flex h-[41px] shrink-0 items-center rounded-[99px] px-[19px] text-[15px] font-[510] transition-opacity duration-[180ms] hover:opacity-75 max-[800px]:text-[14px] max-[380px]:px-[6px] max-[380px]:text-[13px]"
+                        class="flex h-[41px] shrink-0 items-center rounded-[99px] px-[19px] text-[15px] font-[510] transition-opacity duration-[180ms] hover:opacity-75 max-[800px]:text-[14px] max-[800px]:px-3 max-[380px]:px-[6px] max-[380px]:text-[13px]"
                         :class="isActive(link.href) ? 'bg-hero-control text-hero-text' : 'text-hero-nav'"
                     >
                         {{ link.label }}
@@ -56,44 +55,7 @@ const dark = computed(() => theme.value === 'dark');
                 </nav>
 
                 <div class="col-start-2 row-start-1 flex items-center justify-end gap-[14px] min-[801px]:col-start-3">
-                    <button
-                        type="button"
-                        class="grid size-11 place-items-center rounded-full bg-hero-control text-hero-text transition-opacity duration-[180ms] hover:opacity-75 max-[800px]:size-[38px]"
-                        :aria-pressed="valuesHidden"
-                        :aria-label="valuesHidden ? 'Mostrar valores' : 'Ocultar valores'"
-                        :title="valuesHidden ? 'Mostrar valores' : 'Ocultar valores'"
-                        @click="valuesHidden = !valuesHidden"
-                    >
-                        <svg
-                            v-if="valuesHidden"
-                            viewBox="0 0 24 24"
-                            class="size-[22px]"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.8"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            aria-hidden="true"
-                        >
-                            <path
-                                d="M3 3l18 18M10.6 5.1A9.8 9.8 0 0 1 12 5c5.5 0 9 5.5 9 7a11 11 0 0 1-2.6 3.4M6.6 6.6C4.4 8 3 10.6 3 12c0 1.5 3.5 7 9 7a9 9 0 0 0 4.2-1M9.9 9.9a3 3 0 0 0 4.2 4.2"
-                            />
-                        </svg>
-                        <svg
-                            v-else
-                            viewBox="0 0 24 24"
-                            class="size-[22px]"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.8"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            aria-hidden="true"
-                        >
-                            <path d="M3 12c0-1.5 3.5-7 9-7s9 5.5 9 7-3.5 7-9 7-9-5.5-9-7Z" />
-                            <circle cx="12" cy="12" r="3" />
-                        </svg>
-                    </button>
+                    <PrivacyToggle v-if="!$slots.summary" />
                     <button
                         type="button"
                         class="grid size-11 place-items-center rounded-full bg-hero-control text-hero-text transition-opacity duration-[180ms] hover:opacity-75 max-[800px]:size-[38px]"
@@ -134,9 +96,13 @@ const dark = computed(() => theme.value === 'dark');
                 </div>
             </div>
 
-            <div class="container-page pt-[38px] pb-[40px] max-[800px]:pt-[28px] max-[800px]:pb-[32px]">
-                <h1 class="text-[clamp(32px,4vw,48px)] leading-[1.1] font-[520] tracking-[-0.04em]">{{ title }}</h1>
+            <div v-if="$slots.summary" class="container-page">
+                <h1 class="sr-only">{{ title }}</h1>
                 <slot name="summary" />
+            </div>
+            <div v-else class="container-page flex items-center justify-between gap-4 py-9">
+                <h1 class="text-[clamp(30px,4vw,48px)] leading-[1.1] font-[520] tracking-[-0.04em]">{{ title }}</h1>
+                <MoreMenu />
             </div>
         </header>
 
