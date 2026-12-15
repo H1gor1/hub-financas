@@ -1,4 +1,4 @@
-import { parseDecimalBR } from '@/components/grid/columns';
+import { parseDecimalBR } from './format';
 import type { Entry } from './dashboard';
 
 export const fieldLabels = {

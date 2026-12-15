@@ -2,8 +2,7 @@
 import { useForm } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
-import { parseDecimalBR } from '@/components/grid/columns';
-import { formatBRL } from '@/lib/format';
+import { formatBRL, parseDecimalBR } from '@/lib/format';
 import { money, valuesHidden } from '@/lib/privacy';
 import { categories, entryKinds, type Entry } from './types';
 

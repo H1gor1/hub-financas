@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useForm } from '@inertiajs/vue3';
 
-import { parseDecimalBR } from '@/components/grid/columns';
+import { parseDecimalBR } from '@/lib/format';
 import { valuesHidden } from '@/lib/privacy';
 import { cardKinds, type MealCard } from './types';
 
