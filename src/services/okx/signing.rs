@@ -8,9 +8,11 @@ use hmac::{Hmac, KeyInit, Mac};
 use laravel::time::{Dates, Timestamp};
 use sha2::Sha256;
 
-use super::types::OkxError;
+use super::types::{OkxError, sanitize_external_text};
 
 type HmacSha256 = Hmac<Sha256>;
+
+const MAX_PERM_LEN: usize = 64;
 
 /// Formata um instante UTC no padrão ISO-8601 com milissegundos exigido por `OK-ACCESS-TIMESTAMP`.
 pub fn format_timestamp(timestamp: Timestamp) -> String {
@@ -30,17 +32,12 @@ pub fn sign_get(secret_key: &str, timestamp: &str, request_path: &str) -> String
     STANDARD.encode(mac.finalize().into_bytes())
 }
 
-/// Recusa qualquer chave cuja lista de permissões em `/api/v5/account/config`
-/// não seja estritamente `read_only` (rejeita `trade`, `withdraw`, vazio ou desconhecido).
-pub fn validate_read_only_perm(perm: &str) -> Result<(), OkxError> {
-    let permissions: Vec<&str> = perm
-        .split(',')
-        .map(str::trim)
-        .filter(|entry| !entry.is_empty())
-        .collect();
-
-    if permissions.is_empty() || permissions.iter().any(|entry| *entry != "read_only") {
-        return Err(OkxError::UnsafeKeyPermissions(perm.trim().to_string()));
+/// Exige que `perm` em `/api/v5/account/config` seja exatamente `"read_only"` (sem espaços,
+/// vírgulas extras, duplicatas ou permissões adicionais como `trade`/`withdraw`).
+pub fn validate_read_only_perm(perm: &str, redact: &[&str]) -> Result<(), OkxError> {
+    if perm != "read_only" {
+        let safe = sanitize_external_text(perm, MAX_PERM_LEN, redact);
+        return Err(OkxError::UnsafeKeyPermissions(safe));
     }
 
     Ok(())
@@ -70,13 +67,15 @@ mod tests {
     }
 
     #[test]
-    fn accepts_only_strict_read_only_permission() {
-        assert_eq!(validate_read_only_perm("read_only"), Ok(()));
-        assert_eq!(validate_read_only_perm(" read_only "), Ok(()));
+    fn accepts_only_exact_read_only_permission_and_sanitizes_rejections() {
+        assert_eq!(validate_read_only_perm("read_only", &[]), Ok(()));
 
         for unsafe_perm in [
             "",
             "   ",
+            " read_only ",
+            "read_only,",
+            "read_only,read_only",
             "trade",
             "withdraw",
             "read_only,trade",
@@ -87,11 +86,14 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    validate_read_only_perm(unsafe_perm),
+                    validate_read_only_perm(unsafe_perm, &[]),
                     Err(OkxError::UnsafeKeyPermissions(_))
                 ),
                 "esperava recusa para permissão '{unsafe_perm}'"
             );
         }
+
+        let err = validate_read_only_perm("trade\r\n\x1b[31msecret-leak\x00", &["secret-leak"]).unwrap_err();
+        assert_eq!(err, OkxError::UnsafeKeyPermissions("trade [31m[REDACTED]".to_string()));
     }
 }

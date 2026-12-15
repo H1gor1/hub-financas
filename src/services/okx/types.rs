@@ -1,4 +1,4 @@
-//! Modelos de resposta da OKX API v5 (endpoints de leitura) e erros do cliente.
+//! Modelos de resposta da OKX API v5 (endpoints de leitura), sanitização e erros do cliente.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -11,6 +11,13 @@ pub struct OkxEnvelope<T> {
     pub msg: String,
     #[serde(default = "Vec::new")]
     pub data: Vec<T>,
+}
+
+/// Resultado paginado de um endpoint histórico da OKX, sinalizando quando atingiu o teto de páginas.
+#[derive(Debug, Clone)]
+pub struct Paginated<T> {
+    pub items: Vec<T>,
+    pub truncated: bool,
 }
 
 /// Resposta de `GET /api/v5/account/config`.
@@ -120,6 +127,8 @@ pub struct Fill {
     pub fee: String,
     #[serde(default)]
     pub fee_ccy: String,
+    #[serde(default)]
+    pub fill_time: Option<String>,
     pub ts: String,
 }
 
@@ -186,6 +195,8 @@ pub struct Withdrawal {
 pub enum OkxError {
     #[error("credenciais da OKX não configuradas")]
     NotConfigured,
+    #[error("URL base da OKX inválida ou fora da lista permitida: {0}")]
+    InvalidBaseUrl(String),
     #[error("chave OKX recusada: permissão '{0}' não é estritamente read_only")]
     UnsafeKeyPermissions(String),
     #[error("OKX limitou a taxa de requisições (código {code}): {message}")]
@@ -202,4 +213,46 @@ pub enum OkxError {
     Http(String),
     #[error("falha ao interpretar resposta da OKX: {0}")]
     Decode(String),
+}
+
+/// Remove caracteres de controle, redige eventuais segredos ecoados por resposta externa e trunca o texto.
+pub fn sanitize_external_text(input: &str, max_chars: usize, redact: &[&str]) -> String {
+    let mut text = input.to_string();
+    for secret in redact {
+        let trimmed = secret.trim();
+        if !trimmed.is_empty() {
+            text = text.replace(trimmed, "[REDACTED]");
+        }
+    }
+
+    let mut cleaned = String::with_capacity(text.len().min(max_chars + 3));
+    let mut prev_space = false;
+    for ch in text.chars() {
+        let normalized = if ch == '\n' || ch == '\r' || ch == '\t' {
+            ' '
+        } else if ch.is_control() {
+            continue;
+        } else {
+            ch
+        };
+
+        if normalized == ' ' {
+            if !prev_space && !cleaned.is_empty() {
+                cleaned.push(' ');
+                prev_space = true;
+            }
+        } else {
+            cleaned.push(normalized);
+            prev_space = false;
+        }
+    }
+
+    let trimmed = cleaned.trim_end();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+
+    let mut truncated: String = trimmed.chars().take(max_chars).collect();
+    truncated.push_str("...");
+    truncated
 }

@@ -115,3 +115,34 @@ fn set_position_replaces_only_that_account() {
     // Sai o saldo antigo da conta ao PM do CPF (100 × 15) e entra o novo (50 × 20)...
     assert_eq!(book.position().total_cost, dec!(2500));
 }
+
+#[test]
+fn transfer_in_and_out_adjust_account_and_cost_without_realized_gain() {
+    let mut book = Book::default();
+    let gain_in = book
+        .apply(
+            1,
+            &LedgerEvent::TransferIn {
+                qty: dec!(2),
+                unit_cost: dec!(100),
+            },
+        )
+        .unwrap();
+    assert!(gain_in.is_none());
+    assert_eq!(book.account_qty(1), dec!(2));
+    assert_eq!(book.position().total_cost, dec!(200));
+
+    let gain_out = book.apply(1, &LedgerEvent::TransferOut { qty: dec!(0.5) }).unwrap();
+    assert!(gain_out.is_none());
+    assert_eq!(book.account_qty(1), dec!(1.5));
+    assert_eq!(book.position().total_cost, dec!(150));
+
+    let err = book.apply(1, &LedgerEvent::TransferOut { qty: dec!(2) }).unwrap_err();
+    assert_eq!(
+        err,
+        LedgerError::TransferExceedsPosition {
+            held: dec!(1.5),
+            requested: dec!(2),
+        }
+    );
+}

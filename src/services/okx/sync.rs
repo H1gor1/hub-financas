@@ -1,12 +1,13 @@
 //! Importação idempotente da OKX API v5 (somente leitura) para `transactions`.
 //!
-//! Disciplina alinhada à importação B3 (`src/services/import/`):
-//! - Toda transação gravada recebe `origin = Origin::ImportOkx`;
-//! - Chave idempotente: `SHA-256("okx:<account_id>:<tipo>:<external_id>")`;
-//! - Campos em `locked_fields` nunca são sobrescritos;
-//! - Lançamentos excluídos à mão (`deleted_at IS NOT NULL`) nunca são recriados;
-//! - `RecalculatePositions` é despachado após o commit para cada ativo tocado;
-//! - Ao final, executa conciliação somente leitura sem alterar o livro-razão.
+//! Garantias:
+//! - Toda transação gravada recebe `origin = Origin::ImportOkx` e valores monetários em `BRL`;
+//! - Operações sem PTAX (ou em pares sem conversão direta para BRL) ficam isoladas em `pending_conversion`
+//!   e não entram no livro-razão em USD/cripto;
+//! - Chave idempotente de fill inclui `instId:tradeId` (evita colisão entre instrumentos);
+//! - Candidatos são ordenados cronologicamente (`fillTime`/`ts`) antes da gravação;
+//! - Campos em `locked_fields` nunca são sobrescritos e lançamentos excluídos à mão nunca são recriados;
+//! - Recálculo roda de forma síncrona após o commit antes da conciliação somente leitura.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -19,7 +20,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::client::OkxReadOnlyClient;
+use super::client::{MAX_PAGES, OkxReadOnlyClient};
 use super::fx::{DatabasePtaxProvider, PtaxProvider};
 use super::reconcile::{self, ReconcileError, ReconciliationReport};
 use super::types::{Bill, Deposit, Fill, OkxError, Withdrawal};
@@ -31,6 +32,17 @@ use crate::models::{
     TransactionKind,
 };
 
+/// Evento da OKX que não foi gravado no livro-razão por aguardar conversão confiável para BRL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingConversion {
+    pub kind: String,
+    pub external_id: String,
+    pub inst_id: Option<String>,
+    pub trade_date: String,
+    pub currency: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OkxSyncReport {
     pub account_id: i64,
@@ -41,6 +53,8 @@ pub struct OkxSyncReport {
     pub skipped_deleted: usize,
     pub manual_conflict: usize,
     pub ignored: usize,
+    pub pending_conversion: Vec<PendingConversion>,
+    pub warnings: Vec<String>,
     pub touched_assets: Vec<i64>,
     pub reconciliation: ReconciliationReport,
 }
@@ -71,6 +85,9 @@ impl From<ReconcileError> for OkxSyncError {
 }
 
 struct OkxCandidate {
+    timestamp_ms: i64,
+    sort_tiebreaker: String,
+    leg_order: u8,
     key_hash: String,
     content_hash: String,
     asset_symbol: Option<String>,
@@ -83,6 +100,12 @@ struct OkxCandidate {
     currency: String,
     fx_rate: Option<Decimal>,
     notes: Option<String>,
+}
+
+enum ConversionOutcome {
+    Ready(Vec<OkxCandidate>),
+    Pending(PendingConversion),
+    Ignored,
 }
 
 #[derive(Default)]
@@ -111,53 +134,98 @@ pub async fn run_with_ptax(
     let client = unverified.verify_read_only().await?;
     let okx_uid = client.account_config().uid.clone();
 
-    let account = resolve_account(account_id.or(config.account_id), actor).await?;
+    let account = resolve_or_create_account(account_id.or(config.account_id), actor).await?;
 
-    let fills = client.fills_history().await?;
-    let deposits = client.deposit_history().await?;
-    let withdrawals = client.withdrawal_history().await?;
-    let recent_bills = client.bills().await?;
-    let archive_bills = client.bills_archive().await?;
-    let bills = deduplicate_bills(recent_bills, archive_bills);
+    let fills_page = client.fills_history().await?;
+    let deposits_page = client.deposit_history().await?;
+    let withdrawals_page = client.withdrawal_history().await?;
+    let recent_bills_page = client.bills().await?;
+    let archive_bills_page = client.bills_archive().await?;
+
+    let mut warnings = Vec::new();
+    for (label, truncated) in [
+        ("fills-history", fills_page.truncated),
+        ("deposit-history", deposits_page.truncated),
+        ("withdrawal-history", withdrawals_page.truncated),
+        ("account/bills", recent_bills_page.truncated),
+        ("account/bills-archive", archive_bills_page.truncated),
+    ] {
+        if truncated {
+            let warning = format!(
+                "Paginação de {label} atingiu o teto de {MAX_PAGES} páginas; registros mais antigos podem ter ficado de fora."
+            );
+            tracing::warn!(endpoint = label, max_pages = MAX_PAGES, "{warning}");
+            warnings.push(warning);
+        }
+    }
+
+    let mut fills = fills_page.items;
+    // Ordena execuções por `fillTime` (fallback `ts`) em ordem crescente antes de processar.
+    fills.sort_by(|left, right| {
+        fill_timestamp_ms(left)
+            .cmp(&fill_timestamp_ms(right))
+            .then_with(|| left.inst_id.cmp(&right.inst_id))
+            .then_with(|| left.trade_id.cmp(&right.trade_id))
+    });
+
+    let bills = deduplicate_bills(recent_bills_page.items, archive_bills_page.items);
 
     let mut candidates = Vec::new();
+    let mut pending_conversion = Vec::new();
     let mut ignored = 0usize;
 
     for fill in fills {
-        match candidate_from_fill(account.id, &fill, ptax).await? {
-            Some(candidate) => candidates.push(candidate),
-            None => ignored += 1,
-        }
+        collect_outcome(
+            candidates_from_fill(account.id, &fill, ptax).await?,
+            &mut candidates,
+            &mut pending_conversion,
+            &mut ignored,
+        );
     }
 
-    for deposit in deposits {
-        match candidate_from_deposit(account.id, &deposit, ptax).await? {
-            Some(candidate) => candidates.push(candidate),
-            None => ignored += 1,
-        }
+    for deposit in deposits_page.items {
+        collect_outcome(
+            candidate_from_deposit(account.id, &deposit, ptax).await?,
+            &mut candidates,
+            &mut pending_conversion,
+            &mut ignored,
+        );
     }
 
-    for withdrawal in withdrawals {
-        match candidate_from_withdrawal(account.id, &withdrawal, ptax).await? {
-            Some(candidate) => candidates.push(candidate),
-            None => ignored += 1,
-        }
+    for withdrawal in withdrawals_page.items {
+        collect_outcome(
+            candidate_from_withdrawal(account.id, &withdrawal, ptax).await?,
+            &mut candidates,
+            &mut pending_conversion,
+            &mut ignored,
+        );
     }
 
     for bill in bills {
-        match candidate_from_bill(account.id, &bill, ptax).await? {
-            Some(candidate) => candidates.push(candidate),
-            None => ignored += 1,
-        }
+        collect_outcome(
+            candidate_from_bill(account.id, &bill, ptax).await?,
+            &mut candidates,
+            &mut pending_conversion,
+            &mut ignored,
+        );
     }
+
+    // Garante ordem cronológica consistente nos `id`s gravados para recálculo no mesmo dia.
+    candidates.sort_by(|left, right| {
+        left.timestamp_ms
+            .cmp(&right.timestamp_ms)
+            .then_with(|| left.sort_tiebreaker.cmp(&right.sort_tiebreaker))
+            .then_with(|| left.leg_order.cmp(&right.leg_order))
+    });
 
     let stats = apply_candidates(account.id, candidates, actor).await?;
 
+    // Recalcula de forma síncrona antes da conciliação (mesmo com QUEUE_CONNECTION=redis).
     for asset_id in &stats.touched_assets {
-        RecalculatePositions { asset_id: *asset_id }.dispatch().await?;
+        RecalculatePositions { asset_id: *asset_id }.dispatch_sync().await?;
     }
 
-    let reconciliation = reconcile::check(&client, &account).await?;
+    let reconciliation = reconcile::check(&client, Some(&account)).await?;
 
     Ok(OkxSyncReport {
         account_id: account.id,
@@ -168,22 +236,33 @@ pub async fn run_with_ptax(
         skipped_deleted: stats.skipped_deleted,
         manual_conflict: stats.manual_conflict,
         ignored,
+        pending_conversion,
+        warnings,
         touched_assets: stats.touched_assets.into_iter().collect(),
         reconciliation,
     })
 }
 
-/// Apenas consulta a conciliação ao vivo (verifica `read_only` antes; nunca altera `transactions`).
-pub async fn reconcile_only(
-    config: &Okx,
-    account_id: Option<i64>,
-    actor: &str,
-) -> Result<ReconciliationReport, OkxSyncError> {
+/// Consulta a conciliação ao vivo em modo estritamente somente leitura (não escreve no banco).
+pub async fn reconcile_only(config: &Okx, account_id: Option<i64>) -> Result<ReconciliationReport, OkxSyncError> {
     let unverified = OkxReadOnlyClient::from_config(config)?;
     let client = unverified.verify_read_only().await?;
-    let account = resolve_account(account_id.or(config.account_id), actor).await?;
+    let account = find_existing_account(account_id.or(config.account_id)).await?;
 
-    Ok(reconcile::check(&client, &account).await?)
+    Ok(reconcile::check(&client, account.as_ref()).await?)
+}
+
+fn collect_outcome(
+    outcome: ConversionOutcome,
+    candidates: &mut Vec<OkxCandidate>,
+    pending: &mut Vec<PendingConversion>,
+    ignored: &mut usize,
+) {
+    match outcome {
+        ConversionOutcome::Ready(items) => candidates.extend(items),
+        ConversionOutcome::Pending(item) => pending.push(item),
+        ConversionOutcome::Ignored => *ignored += 1,
+    }
 }
 
 async fn apply_candidates(account_id: i64, candidates: Vec<OkxCandidate>, actor: &str) -> laravel::Result<ApplyStats> {
@@ -351,136 +430,339 @@ async fn update_unlocked(
     Ok(had_conflict)
 }
 
-async fn candidate_from_fill(
+async fn candidates_from_fill(
     account_id: i64,
     fill: &Fill,
     ptax: &dyn PtaxProvider,
-) -> laravel::Result<Option<OkxCandidate>> {
+) -> laravel::Result<ConversionOutcome> {
     let Some((base, quote)) = split_spot_pair(&fill.inst_id) else {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     };
     let kind = match fill.side.to_ascii_lowercase().as_str() {
         "buy" => TransactionKind::Buy,
         "sell" => TransactionKind::Sell,
-        _ => return Ok(None),
+        _ => return Ok(ConversionOutcome::Ignored),
     };
-    let Some(trade_date) = parse_okx_date(&fill.ts) else {
-        return Ok(None);
+    let Some(timestamp_ms) = fill_timestamp_ms(fill) else {
+        return Ok(ConversionOutcome::Ignored);
+    };
+    let Some(trade_date) = date_from_ms(timestamp_ms) else {
+        return Ok(ConversionOutcome::Ignored);
     };
     let Some(qty) = parse_positive_decimal(&fill.fill_sz) else {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     };
     let Some(price) = parse_positive_decimal(&fill.fill_px) else {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     };
 
-    // Na OKX v5, taxa cobrada vem negativa (rebate vem positivo); o livro-razão espera `fees >= 0`.
+    let inst_id = fill.inst_id.trim().to_uppercase();
+    let external_id = fill_external_id(&inst_id, fill);
+    if external_id.is_empty() {
+        return Ok(ConversionOutcome::Ignored);
+    }
+
+    // Só grava no livro-razão valores convertidos para BRL na mesma operação.
+    let (fx_rate, quote_to_brl) = if quote == "BRL" {
+        (None, Decimal::ONE)
+    } else if is_usd_like(&quote) {
+        match ptax.usd_brl_on(trade_date).await? {
+            Some(rate) => (Some(rate.round_dp(8)), rate),
+            None => {
+                return Ok(ConversionOutcome::Pending(PendingConversion {
+                    kind: "fill".to_string(),
+                    external_id,
+                    inst_id: Some(inst_id),
+                    trade_date: trade_date.to_string(),
+                    currency: quote,
+                    reason: "PTAX indisponível para converter a operação em BRL".to_string(),
+                }));
+            }
+        }
+    } else {
+        return Ok(ConversionOutcome::Pending(PendingConversion {
+            kind: "fill".to_string(),
+            external_id,
+            inst_id: Some(inst_id),
+            trade_date: trade_date.to_string(),
+            currency: quote,
+            reason: "par sem conversão direta para BRL".to_string(),
+        }));
+    };
+
+    // Na OKX v5, taxa cobrada vem negativa (rebate vem positivo); o livro-razão espera `fees >= 0` em BRL.
     let raw_fee = parse_decimal(&fill.fee).unwrap_or(Decimal::ZERO);
     let fee_ccy = fill.fee_ccy.trim().to_uppercase();
-    let fee_in_quote = if raw_fee < Decimal::ZERO {
-        let paid = -raw_fee;
-        if fee_ccy == quote {
-            paid
-        } else if fee_ccy == base {
-            (paid * price).round_dp(8)
-        } else {
-            Decimal::ZERO
-        }
+    let paid_fee = if raw_fee < Decimal::ZERO {
+        -raw_fee
     } else {
         Decimal::ZERO
     };
 
-    let (currency, fx_rate, unit_price, gross_amount, fees, ptax_note) =
-        convert_quote_amount(&quote, trade_date, qty, price, fee_in_quote, ptax).await?;
-
-    let mut note_parts = vec![format!("OKX {} #{}", fill.inst_id, fill.trade_id)];
-    if !fee_ccy.is_empty() && raw_fee != Decimal::ZERO && fee_ccy != quote && fee_ccy != base {
-        note_parts.push(format!("taxa original {} {}", raw_fee.normalize(), fee_ccy));
+    if paid_fee > Decimal::ZERO && !fee_ccy.is_empty() && fee_ccy != quote && fee_ccy != base {
+        return Ok(ConversionOutcome::Pending(PendingConversion {
+            kind: "fill".to_string(),
+            external_id,
+            inst_id: Some(inst_id),
+            trade_date: trade_date.to_string(),
+            currency: fee_ccy,
+            reason: "taxa em moeda terceira sem conversão para BRL".to_string(),
+        }));
     }
-    if let Some(extra) = ptax_note {
+
+    let gross_quote = qty * price;
+    let gross_brl = (gross_quote * quote_to_brl).round_dp(8);
+
+    let (base_qty, unit_price_brl, fees_brl, quote_fee, fee_note) = if paid_fee > Decimal::ZERO && fee_ccy == base {
+        match kind {
+            // Na compra spot com taxa descontada na base (ex.: BTC), o saldo efetivo recebido é `fillSz - fee`.
+            TransactionKind::Buy => {
+                let net_qty = (qty - paid_fee).normalize();
+                if net_qty <= Decimal::ZERO {
+                    return Ok(ConversionOutcome::Ignored);
+                }
+                let effective_unit_price = (gross_brl / net_qty).round_dp(8);
+                (
+                    net_qty,
+                    effective_unit_price,
+                    Decimal::ZERO,
+                    Decimal::ZERO,
+                    Some(format!("taxa retida na base: {} {base}", paid_fee.normalize())),
+                )
+            }
+            TransactionKind::Sell => {
+                let fee_brl = (paid_fee * price * quote_to_brl).round_dp(8);
+                (
+                    qty,
+                    (price * quote_to_brl).round_dp(8),
+                    fee_brl,
+                    Decimal::ZERO,
+                    Some(format!("taxa na base: {} {base}", paid_fee.normalize())),
+                )
+            }
+            _ => unreachable!(),
+        }
+    } else {
+        let fee_brl = (paid_fee * quote_to_brl).round_dp(8);
+        (qty, (price * quote_to_brl).round_dp(8), fee_brl, paid_fee, None)
+    };
+
+    let mut note_parts = vec![format!("OKX {inst_id} #{}", fill.trade_id.trim())];
+    if let Some(extra) = fee_note {
         note_parts.push(extra);
     }
     let notes = Some(note_parts.join(" · "));
 
-    let key_hash = okx_key_hash(account_id, "fill", &fill.trade_id);
-    let content_hash = content_hash(
+    let base_key_hash = okx_key_hash(account_id, "fill", &external_id);
+    let base_content_hash = content_hash(
         kind,
         trade_date,
-        Some(qty),
-        Some(unit_price),
-        Some(gross_amount),
-        fees,
-        &currency,
+        Some(base_qty),
+        Some(unit_price_brl),
+        Some(gross_brl),
+        fees_brl,
+        "BRL",
         fx_rate,
         notes.as_deref(),
     );
 
-    Ok(Some(OkxCandidate {
-        key_hash,
-        content_hash,
+    let mut legs = vec![OkxCandidate {
+        timestamp_ms,
+        sort_tiebreaker: format!("fill:{external_id}"),
+        leg_order: 0,
+        key_hash: base_key_hash,
+        content_hash: base_content_hash,
         asset_symbol: Some(base),
         kind,
         trade_date,
-        quantity: Some(qty),
-        unit_price: Some(unit_price),
-        gross_amount: Some(gross_amount),
-        fees,
-        currency,
+        quantity: Some(base_qty),
+        unit_price: Some(unit_price_brl),
+        gross_amount: Some(gross_brl),
+        fees: fees_brl,
+        currency: "BRL".to_string(),
         fx_rate,
         notes,
-    }))
+    }];
+
+    // Contrapartida da moeda de cotação (caixa BRL ou posição de stablecoin/USD).
+    if let Some(counterparty) = fill_quote_counterparty(
+        account_id,
+        &inst_id,
+        &external_id,
+        &quote,
+        kind,
+        timestamp_ms,
+        trade_date,
+        gross_quote,
+        quote_fee,
+        quote_to_brl,
+        fx_rate,
+    ) {
+        legs.push(counterparty);
+    }
+
+    Ok(ConversionOutcome::Ready(legs))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_quote_counterparty(
+    account_id: i64,
+    inst_id: &str,
+    external_id: &str,
+    quote: &str,
+    base_kind: TransactionKind,
+    timestamp_ms: i64,
+    trade_date: Date,
+    gross_quote: Decimal,
+    quote_fee: Decimal,
+    quote_to_brl: Decimal,
+    fx_rate: Option<Decimal>,
+) -> Option<OkxCandidate> {
+    let key_hash = okx_key_hash(account_id, "fill_quote", external_id);
+    let notes = Some(format!("OKX contrapartida {inst_id} ({quote}) #{external_id}"));
+
+    if quote == "BRL" {
+        let delta = match base_kind {
+            TransactionKind::Buy => -(gross_quote + quote_fee),
+            TransactionKind::Sell => gross_quote - quote_fee,
+            _ => return None,
+        }
+        .round_dp(8);
+        if delta.is_zero() {
+            return None;
+        }
+        let kind = TransactionKind::BalanceAdjustment;
+        let content_hash = content_hash(
+            kind,
+            trade_date,
+            None,
+            None,
+            Some(delta),
+            Decimal::ZERO,
+            "BRL",
+            None,
+            notes.as_deref(),
+        );
+        return Some(OkxCandidate {
+            timestamp_ms,
+            sort_tiebreaker: format!("fill:{external_id}"),
+            leg_order: 1,
+            key_hash,
+            content_hash,
+            asset_symbol: None,
+            kind,
+            trade_date,
+            quantity: None,
+            unit_price: None,
+            gross_amount: Some(delta),
+            fees: Decimal::ZERO,
+            currency: "BRL".to_string(),
+            fx_rate: None,
+            notes,
+        });
+    }
+
+    // Moeda de cotação USD/USDT/USDC rastreada como ativo no livro-razão.
+    let (kind, quote_qty) = match base_kind {
+        TransactionKind::Buy => (TransactionKind::Sell, (gross_quote + quote_fee).normalize()),
+        TransactionKind::Sell => (TransactionKind::Buy, (gross_quote - quote_fee).normalize()),
+        _ => return None,
+    };
+    if quote_qty <= Decimal::ZERO {
+        return None;
+    }
+    let unit_price_brl = quote_to_brl.round_dp(8);
+    let gross_brl = (quote_qty * quote_to_brl).round_dp(8);
+    let content_hash = content_hash(
+        kind,
+        trade_date,
+        Some(quote_qty),
+        Some(unit_price_brl),
+        Some(gross_brl),
+        Decimal::ZERO,
+        "BRL",
+        fx_rate,
+        notes.as_deref(),
+    );
+
+    Some(OkxCandidate {
+        timestamp_ms,
+        sort_tiebreaker: format!("fill:{external_id}"),
+        leg_order: 1,
+        key_hash,
+        content_hash,
+        asset_symbol: Some(quote.to_string()),
+        kind,
+        trade_date,
+        quantity: Some(quote_qty),
+        unit_price: Some(unit_price_brl),
+        gross_amount: Some(gross_brl),
+        fees: Decimal::ZERO,
+        currency: "BRL".to_string(),
+        fx_rate,
+        notes,
+    })
 }
 
 async fn candidate_from_deposit(
     account_id: i64,
     deposit: &Deposit,
     ptax: &dyn PtaxProvider,
-) -> laravel::Result<Option<OkxCandidate>> {
+) -> laravel::Result<ConversionOutcome> {
     // OKX v5: `state == "2"` = depósito concluído com sucesso.
     if deposit.state.trim() != "2" {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     }
-    let Some(trade_date) = parse_okx_date(&deposit.ts) else {
-        return Ok(None);
+    let Some(timestamp_ms) = parse_ms(&deposit.ts) else {
+        return Ok(ConversionOutcome::Ignored);
+    };
+    let Some(trade_date) = date_from_ms(timestamp_ms) else {
+        return Ok(ConversionOutcome::Ignored);
     };
     let Some(amount) = parse_positive_decimal(&deposit.amt) else {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     };
     let ccy = deposit.ccy.trim().to_uppercase();
     if ccy.is_empty() {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     }
 
-    let (asset_symbol, kind, quantity, gross_amount, currency, fx_rate) = if ccy == "BRL" {
+    let (asset_symbol, kind, quantity, unit_price, gross_amount, fx_rate) = if ccy == "BRL" {
         (
             None,
             TransactionKind::Contribution,
             None,
-            Some(amount),
-            "BRL".to_string(),
+            None,
+            Some(amount.round_dp(8)),
             None,
         )
     } else if is_usd_like(&ccy) {
-        let rate = ptax.usd_brl_on(trade_date).await?;
-        let (curr, gross) = match rate {
-            Some(ptax_rate) => ("BRL".to_string(), Some((amount * ptax_rate).round_dp(8))),
-            None => ("USD".to_string(), Some(amount)),
+        let Some(rate) = ptax.usd_brl_on(trade_date).await? else {
+            return Ok(ConversionOutcome::Pending(PendingConversion {
+                kind: "deposit".to_string(),
+                external_id: deposit.dep_id.clone(),
+                inst_id: None,
+                trade_date: trade_date.to_string(),
+                currency: ccy,
+                reason: "PTAX indisponível para converter depósito em BRL".to_string(),
+            }));
         };
         (
             Some(ccy.clone()),
             TransactionKind::TransferIn,
             Some(amount),
-            gross,
-            curr,
-            rate,
+            Some(rate.round_dp(8)),
+            Some((amount * rate).round_dp(8)),
+            Some(rate.round_dp(8)),
         )
     } else {
+        // Transferência externa de cripto (sem preço de compra informado pela corretora).
         (
             Some(ccy.clone()),
             TransactionKind::TransferIn,
             Some(amount),
             None,
-            normalize_currency(&ccy),
+            None,
             None,
         )
     };
@@ -491,48 +773,54 @@ async fn candidate_from_deposit(
         kind,
         trade_date,
         quantity,
-        None,
+        unit_price,
         gross_amount,
         Decimal::ZERO,
-        &currency,
+        "BRL",
         fx_rate,
         notes.as_deref(),
     );
 
-    Ok(Some(OkxCandidate {
+    Ok(ConversionOutcome::Ready(vec![OkxCandidate {
+        timestamp_ms,
+        sort_tiebreaker: format!("deposit:{}", deposit.dep_id),
+        leg_order: 0,
         key_hash,
         content_hash,
         asset_symbol,
         kind,
         trade_date,
         quantity,
-        unit_price: None,
+        unit_price,
         gross_amount,
         fees: Decimal::ZERO,
-        currency,
+        currency: "BRL".to_string(),
         fx_rate,
         notes,
-    }))
+    }]))
 }
 
 async fn candidate_from_withdrawal(
     account_id: i64,
     withdrawal: &Withdrawal,
     ptax: &dyn PtaxProvider,
-) -> laravel::Result<Option<OkxCandidate>> {
+) -> laravel::Result<ConversionOutcome> {
     // OKX v5: `state == "2"` = saque concluído com sucesso.
     if withdrawal.state.trim() != "2" {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     }
-    let Some(trade_date) = parse_okx_date(&withdrawal.ts) else {
-        return Ok(None);
+    let Some(timestamp_ms) = parse_ms(&withdrawal.ts) else {
+        return Ok(ConversionOutcome::Ignored);
+    };
+    let Some(trade_date) = date_from_ms(timestamp_ms) else {
+        return Ok(ConversionOutcome::Ignored);
     };
     let Some(amount) = parse_positive_decimal(&withdrawal.amt) else {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     };
     let ccy = withdrawal.ccy.trim().to_uppercase();
     if ccy.is_empty() {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     }
     let raw_fee = withdrawal
         .fee
@@ -540,125 +828,183 @@ async fn candidate_from_withdrawal(
         .and_then(parse_decimal)
         .map(|value| value.abs())
         .unwrap_or(Decimal::ZERO);
+    let fee_ccy = withdrawal
+        .fee_ccy
+        .as_deref()
+        .map(|value| value.trim().to_uppercase())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| ccy.clone());
 
-    let (asset_symbol, kind, quantity, gross_amount, fees, currency, fx_rate) = if ccy == "BRL" {
+    if raw_fee > Decimal::ZERO && fee_ccy != ccy {
+        return Ok(ConversionOutcome::Pending(PendingConversion {
+            kind: "withdrawal".to_string(),
+            external_id: withdrawal.wd_id.clone(),
+            inst_id: None,
+            trade_date: trade_date.to_string(),
+            currency: fee_ccy,
+            reason: "taxa de saque em moeda diferente sem conversão para BRL".to_string(),
+        }));
+    }
+
+    let total_out = (amount + raw_fee).normalize();
+    let (asset_symbol, kind, quantity, unit_price, gross_amount, fees_brl, fx_rate, extra_note) = if ccy == "BRL" {
         (
             None,
             TransactionKind::Withdrawal,
             None,
-            Some(amount),
-            raw_fee,
-            "BRL".to_string(),
+            None,
+            Some(total_out.round_dp(8)),
+            raw_fee.round_dp(8),
+            None,
             None,
         )
     } else if is_usd_like(&ccy) {
-        let rate = ptax.usd_brl_on(trade_date).await?;
-        let (curr, gross, converted_fee) = match rate {
-            Some(ptax_rate) => (
-                "BRL".to_string(),
-                Some((amount * ptax_rate).round_dp(8)),
-                (raw_fee * ptax_rate).round_dp(8),
-            ),
-            None => ("USD".to_string(), Some(amount), raw_fee),
+        let Some(rate) = ptax.usd_brl_on(trade_date).await? else {
+            return Ok(ConversionOutcome::Pending(PendingConversion {
+                kind: "withdrawal".to_string(),
+                external_id: withdrawal.wd_id.clone(),
+                inst_id: None,
+                trade_date: trade_date.to_string(),
+                currency: ccy,
+                reason: "PTAX indisponível para converter saque em BRL".to_string(),
+            }));
         };
         (
             Some(ccy.clone()),
             TransactionKind::TransferOut,
-            Some(amount),
-            gross,
-            converted_fee,
-            curr,
-            rate,
+            Some(total_out),
+            Some(rate.round_dp(8)),
+            Some((total_out * rate).round_dp(8)),
+            (raw_fee * rate).round_dp(8),
+            Some(rate.round_dp(8)),
+            None,
         )
     } else {
+        // Taxa de rede em cripto soma à quantidade retirada; coluna `fees` permanece estritamente em BRL.
+        let note = (raw_fee > Decimal::ZERO).then(|| format!("taxa de rede: {} {ccy}", raw_fee.normalize()));
         (
             Some(ccy.clone()),
             TransactionKind::TransferOut,
-            Some(amount),
+            Some(total_out),
             None,
-            raw_fee,
-            normalize_currency(&ccy),
             None,
+            Decimal::ZERO,
+            None,
+            note,
         )
     };
 
-    let notes = Some(format!("OKX saque {ccy} #{}", withdrawal.wd_id));
+    let mut note_parts = vec![format!("OKX saque {ccy} #{}", withdrawal.wd_id)];
+    if let Some(extra) = extra_note {
+        note_parts.push(extra);
+    }
+    let notes = Some(note_parts.join(" · "));
+
     let key_hash = okx_key_hash(account_id, "withdrawal", &withdrawal.wd_id);
     let content_hash = content_hash(
         kind,
         trade_date,
         quantity,
-        None,
+        unit_price,
         gross_amount,
-        fees,
-        &currency,
+        fees_brl,
+        "BRL",
         fx_rate,
         notes.as_deref(),
     );
 
-    Ok(Some(OkxCandidate {
+    Ok(ConversionOutcome::Ready(vec![OkxCandidate {
+        timestamp_ms,
+        sort_tiebreaker: format!("withdrawal:{}", withdrawal.wd_id),
+        leg_order: 0,
         key_hash,
         content_hash,
         asset_symbol,
         kind,
         trade_date,
         quantity,
-        unit_price: None,
+        unit_price,
         gross_amount,
-        fees,
-        currency,
+        fees: fees_brl,
+        currency: "BRL".to_string(),
         fx_rate,
         notes,
-    }))
+    }]))
 }
 
 async fn candidate_from_bill(
     account_id: i64,
     bill: &Bill,
     ptax: &dyn PtaxProvider,
-) -> laravel::Result<Option<OkxCandidate>> {
+) -> laravel::Result<ConversionOutcome> {
     // Bills de trade (`type == "2"` ou com `tradeId`) já entram via `fills-history`;
     // transferências internas (`type == "1"`) entre trading e funding não alteram o saldo total na OKX.
     if bill.trade_id.as_deref().is_some_and(|id| !id.trim().is_empty()) {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     }
     if matches!(bill.bill_type.trim(), "1" | "2") {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     }
 
-    let Some(trade_date) = parse_okx_date(&bill.ts) else {
-        return Ok(None);
+    let Some(timestamp_ms) = parse_ms(&bill.ts) else {
+        return Ok(ConversionOutcome::Ignored);
+    };
+    let Some(trade_date) = date_from_ms(timestamp_ms) else {
+        return Ok(ConversionOutcome::Ignored);
     };
     let Some(bal_chg) = parse_decimal(&bill.bal_chg) else {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     };
     if bal_chg.is_zero() {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     }
 
     let ccy = bill.ccy.trim().to_uppercase();
     if ccy.is_empty() {
-        return Ok(None);
+        return Ok(ConversionOutcome::Ignored);
     }
 
     let amount = bal_chg.abs();
-    let kind = if bal_chg > Decimal::ZERO {
-        TransactionKind::Interest
-    } else {
-        TransactionKind::Fee
-    };
-
-    let (asset_symbol, quantity, gross_amount, currency, fx_rate) = if ccy == "BRL" {
-        (None, None, Some(amount), "BRL".to_string(), None)
+    let (asset_symbol, kind, quantity, unit_price, gross_amount, fx_rate) = if ccy == "BRL" {
+        (
+            None,
+            TransactionKind::BalanceAdjustment,
+            None,
+            None,
+            Some(bal_chg.round_dp(8)),
+            None,
+        )
     } else if is_usd_like(&ccy) {
-        let rate = ptax.usd_brl_on(trade_date).await?;
-        let (curr, gross) = match rate {
-            Some(ptax_rate) => ("BRL".to_string(), Some((amount * ptax_rate).round_dp(8))),
-            None => ("USD".to_string(), Some(amount)),
+        let Some(rate) = ptax.usd_brl_on(trade_date).await? else {
+            return Ok(ConversionOutcome::Pending(PendingConversion {
+                kind: "bill".to_string(),
+                external_id: bill.bill_id.clone(),
+                inst_id: bill.inst_id.clone(),
+                trade_date: trade_date.to_string(),
+                currency: ccy,
+                reason: "PTAX indisponível para converter bill em BRL".to_string(),
+            }));
         };
-        (Some(ccy.clone()), Some(amount), gross, curr, rate)
+        let kind = if bal_chg > Decimal::ZERO {
+            TransactionKind::Interest
+        } else {
+            TransactionKind::Fee
+        };
+        (
+            Some(ccy.clone()),
+            kind,
+            Some(amount),
+            Some(rate.round_dp(8)),
+            Some((amount * rate).round_dp(8)),
+            Some(rate.round_dp(8)),
+        )
     } else {
-        (Some(ccy.clone()), Some(amount), None, normalize_currency(&ccy), None)
+        let kind = if bal_chg > Decimal::ZERO {
+            TransactionKind::Interest
+        } else {
+            TransactionKind::Fee
+        };
+        (Some(ccy.clone()), kind, Some(amount), None, None, None)
     };
 
     let notes = Some(format!(
@@ -671,82 +1017,35 @@ async fn candidate_from_bill(
         kind,
         trade_date,
         quantity,
-        None,
+        unit_price,
         gross_amount,
         Decimal::ZERO,
-        &currency,
+        "BRL",
         fx_rate,
         notes.as_deref(),
     );
 
-    Ok(Some(OkxCandidate {
+    Ok(ConversionOutcome::Ready(vec![OkxCandidate {
+        timestamp_ms,
+        sort_tiebreaker: format!("bill:{}", bill.bill_id),
+        leg_order: 0,
         key_hash,
         content_hash,
         asset_symbol,
         kind,
         trade_date,
         quantity,
-        unit_price: None,
+        unit_price,
         gross_amount,
         fees: Decimal::ZERO,
-        currency,
+        currency: "BRL".to_string(),
         fx_rate,
         notes,
-    }))
+    }]))
 }
 
-async fn convert_quote_amount(
-    quote: &str,
-    trade_date: Date,
-    qty: Decimal,
-    price: Decimal,
-    fee_in_quote: Decimal,
-    ptax: &dyn PtaxProvider,
-) -> laravel::Result<(String, Option<Decimal>, Decimal, Decimal, Decimal, Option<String>)> {
-    if quote == "BRL" {
-        return Ok((
-            "BRL".to_string(),
-            None,
-            price.round_dp(8),
-            (qty * price).round_dp(8),
-            fee_in_quote.round_dp(8),
-            None,
-        ));
-    }
-
-    if is_usd_like(quote) {
-        if let Some(rate) = ptax.usd_brl_on(trade_date).await? {
-            return Ok((
-                "BRL".to_string(),
-                Some(rate.round_dp(8)),
-                (price * rate).round_dp(8),
-                (qty * price * rate).round_dp(8),
-                (fee_in_quote * rate).round_dp(8),
-                None,
-            ));
-        }
-
-        return Ok((
-            "USD".to_string(),
-            None,
-            price.round_dp(8),
-            (qty * price).round_dp(8),
-            fee_in_quote.round_dp(8),
-            Some(format!("cotado em {quote}; aguardando PTAX")),
-        ));
-    }
-
-    Ok((
-        normalize_currency(quote),
-        None,
-        price.round_dp(8),
-        (qty * price).round_dp(8),
-        fee_in_quote.round_dp(8),
-        Some(format!("par cotado em {quote}")),
-    ))
-}
-
-async fn resolve_account(explicit_id: Option<i64>, actor: &str) -> Result<Account, OkxSyncError> {
+/// Busca somente leitura da conta OKX local (nunca escreve no banco; usada em `GET ?live=true`).
+async fn find_existing_account(explicit_id: Option<i64>) -> Result<Option<Account>, OkxSyncError> {
     if let Some(id) = explicit_id {
         let Some(account) = Account::query()
             .filter(Account::id.eq(id) & Account::deleted_at.is_null())
@@ -755,26 +1054,40 @@ async fn resolve_account(explicit_id: Option<i64>, actor: &str) -> Result<Accoun
         else {
             return Err(OkxSyncError::AccountNotFound(id));
         };
-        return Ok(account);
+        return Ok(Some(account));
     }
 
     if let Some(institution) = Institution::query()
         .filter(Institution::deleted_at.is_null() & db::raw!("lower(name) = 'okx'"))
         .first()
         .await?
-        && let Some(account) = Account::query()
+    {
+        let account = Account::query()
             .filter(Account::institution_id.eq(institution.id) & Account::deleted_at.is_null())
             .order_by(Account::id)
             .first()
-            .await?
-    {
+            .await?;
+        return Ok(account);
+    }
+
+    Ok(None)
+}
+
+/// Resolve ou cria a instituição/conta OKX de forma serializada por lock transacional (evita corrida).
+async fn resolve_or_create_account(explicit_id: Option<i64>, actor: &str) -> Result<Account, OkxSyncError> {
+    if let Some(account) = find_existing_account(explicit_id).await? {
         return Ok(account);
     }
 
     let account = db::transaction(async |tx| {
+        db::query!(tx, "SELECT pg_advisory_xact_lock(hashtext('patrimonio.okx_account'))")
+            .statement()
+            .await?;
         audit::set_actor(tx, actor, Origin::ImportOkx).await?;
+
         let institution = match Institution::query()
             .filter(Institution::deleted_at.is_null() & db::raw!("lower(name) = 'okx'"))
+            .order_by(Institution::id)
             .first()
             .await?
         {
@@ -790,10 +1103,19 @@ async fn resolve_account(explicit_id: Option<i64>, actor: &str) -> Result<Accoun
             }
         };
 
+        if let Some(existing) = Account::query()
+            .filter(Account::institution_id.eq(institution.id) & Account::deleted_at.is_null())
+            .order_by(Account::id)
+            .first()
+            .await?
+        {
+            return Ok(existing);
+        }
+
         create!(Account {
             institution_id: institution.id,
             name: "OKX",
-            currency: "USD",
+            currency: "BRL",
             kind: AccountKind::Crypto,
             origin: Origin::ImportOkx,
         })
@@ -855,6 +1177,27 @@ fn deduplicate_bills(recent: Vec<Bill>, archive: Vec<Bill>) -> Vec<Bill> {
     combined
 }
 
+/// Identidade única de fill na OKX: `instId:tradeId` (pois `tradeId` colide entre instrumentos).
+fn fill_external_id(inst_id: &str, fill: &Fill) -> String {
+    let trade_id = fill.trade_id.trim();
+    if !trade_id.is_empty() {
+        return format!("{inst_id}:{trade_id}");
+    }
+    fill.bill_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| format!("{inst_id}:bill:{id}"))
+        .unwrap_or_default()
+}
+
+fn fill_timestamp_ms(fill: &Fill) -> Option<i64> {
+    fill.fill_time
+        .as_deref()
+        .and_then(parse_ms)
+        .or_else(|| parse_ms(&fill.ts))
+}
+
 pub fn okx_key_hash(account_id: i64, kind: &str, external_id: &str) -> String {
     sha256(format!("okx:{account_id}:{kind}:{external_id}").as_bytes())
 }
@@ -903,20 +1246,15 @@ fn is_usd_like(currency: &str) -> bool {
     matches!(currency, "USD" | "USDT" | "USDC")
 }
 
-/// Coluna `transactions.currency` é `char(3)`: normaliza stablecoins para `"USD"`.
-fn normalize_currency(currency: &str) -> String {
-    let upper = currency.trim().to_uppercase();
-    if is_usd_like(&upper) {
-        return "USD".to_string();
+fn parse_ms(ms_str: &str) -> Option<i64> {
+    let trimmed = ms_str.trim();
+    if trimmed.is_empty() {
+        return None;
     }
-    if upper.len() == 3 && upper.bytes().all(|byte| byte.is_ascii_alphabetic()) {
-        return upper;
-    }
-    "USD".to_string()
+    trimmed.parse::<i64>().ok()
 }
 
-fn parse_okx_date(ms_str: &str) -> Option<Date> {
-    let ms: i64 = ms_str.trim().parse().ok()?;
+fn date_from_ms(ms: i64) -> Option<Date> {
     let timestamp = Timestamp::from_millisecond(ms).ok()?;
     Some(timestamp.in_tz("America/Sao_Paulo").ok()?.date())
 }

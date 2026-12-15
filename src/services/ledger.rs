@@ -100,6 +100,18 @@ fn to_event(entry: &Transaction) -> Result<Option<LedgerEvent>, String> {
             qty: qty()?,
             unit_cost: entry.unit_price.as_ref().map(to_rust).unwrap_or_default(),
         },
+        TransactionKind::TransferIn => LedgerEvent::TransferIn {
+            qty: qty()?,
+            unit_cost: entry.unit_price.as_ref().map(to_rust).unwrap_or_default(),
+        },
+        TransactionKind::TransferOut => LedgerEvent::TransferOut { qty: qty()? },
+        // Rendimentos/taxas pagos em unidades do próprio ativo (ex.: Simple Earn / taxa em cripto)
+        // alteram a posição; proventos ou taxas só em dinheiro (`quantity == None`) não alteram.
+        TransactionKind::Interest if entry.quantity.is_some() => LedgerEvent::Bonus {
+            qty: qty()?,
+            unit_cost: entry.unit_price.as_ref().map(to_rust).unwrap_or_default(),
+        },
+        TransactionKind::Fee if entry.quantity.is_some() => LedgerEvent::TransferOut { qty: qty()? },
         TransactionKind::InitialBalance | TransactionKind::PositionAdjustment => LedgerEvent::SetPosition {
             qty: qty()?,
             avg_price: price()?,
