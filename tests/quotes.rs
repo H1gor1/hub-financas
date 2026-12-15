@@ -507,7 +507,7 @@ async fn portfolio_status_only_shares_latest_sync_counts_with_proxy_user(app: Ap
     create!(JobRun {
         job: "sync_brapi_quotes",
         status: JobStatus::Succeeded,
-        stats: serde_json::json!({"saved":3, "failed_symbols":{"AAA3":"private"}})
+        stats: serde_json::json!({"saved":3, "notice":"private", "failed_symbols":{"AAA3":"private"}})
     })
     .await
     .unwrap();

@@ -122,7 +122,7 @@ const allocation = computed(() => {
                 <p v-if="message">{{ message }}</p>
                 <p v-if="syncing">Sincronizando movimentações da OKX…</p>
                 <p v-else-if="status.okx?.pending" class="font-semibold text-negative">
-                    OKX · {{ status.okx.pending }} conversões aguardando PTAX
+                    OKX · {{ status.okx.pending }} pendências de conversão para reais (PTAX ou par sem cotação)
                 </p>
             </div>
             <HoldingsList :holdings="holdings" :prices="prices" />

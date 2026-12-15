@@ -9,7 +9,7 @@ pub async fn index() -> laravel::Result<Page> {
     let summary = portfolio::summarize(&holdings);
     let prices = overview::sparklines().await?;
     let quote_budget = brapi::budget().await?;
-    let sync_status = super::portfolio_status::show().await?.0;
+    let sync_status = super::portfolio_status::snapshot().await?;
 
     Ok(inertia::render(
         "Portfolio/Index",
