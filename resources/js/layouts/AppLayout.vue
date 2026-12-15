@@ -61,7 +61,7 @@ const dark = computed(() => theme.value === 'dark');
                 </nav>
 
                 <div class="col-start-2 row-start-1 flex items-center justify-end gap-[14px] min-[801px]:col-start-3">
-                    <PrivacyToggle v-if="!$slots.summary" />
+                    <PrivacyToggle v-if="!$slots.summary" class="bg-hero-control" />
                     <button
                         type="button"
                         class="grid size-11 place-items-center rounded-full bg-hero-control text-hero-text transition-opacity duration-[180ms] hover:opacity-75 max-[800px]:size-[38px]"
