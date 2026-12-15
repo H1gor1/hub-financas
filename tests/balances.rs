@@ -142,3 +142,54 @@ async fn legacy_null_amount_does_not_break_accounts_or_adjustments(app: Applicat
     post_balance(&app, account.id, "set_balance", "70").await;
     assert_eq!(balance(account.id).await, "70");
 }
+
+#[laravel::test]
+async fn transaction_amounts_cannot_reverse_cash_flow_on_create_or_edit(app: Application) {
+    let account = new_account().await;
+    for kind in [
+        "contribution",
+        "withdrawal",
+        "dividend",
+        "jcp",
+        "fii_income",
+        "fee",
+        "interest",
+        "transfer_in",
+        "transfer_out",
+        "initial_balance",
+    ] {
+        for amount in ["-100", "0"] {
+            if kind == "initial_balance" && amount == "0" {
+                continue;
+            }
+            via_proxy(app.post("/transactions"))
+                .json(json!({"account_id":account.id,"kind":kind,"trade_date":"2026-12-14","gross_amount":amount}))
+                .await
+                .assert_invalid(&["gross_amount"]);
+        }
+    }
+    assert!(cash_entries(account.id).await.is_empty());
+    for (kind, amount) in [
+        ("initial_balance", "0"),
+        ("contribution", "100"),
+        ("withdrawal", "25"),
+        ("balance_adjustment", "-5"),
+    ] {
+        via_proxy(app.post("/transactions"))
+            .json(json!({"account_id":account.id,"kind":kind,"trade_date":"2026-12-14","gross_amount":amount}))
+            .await
+            .assert_redirect();
+    }
+    assert_eq!(balance(account.id).await, "70");
+    for entry in cash_entries(account.id).await {
+        let response = via_proxy(app.patch(format!("/transactions/{}", entry.id)))
+            .json(json!({"gross_amount":"-10"}))
+            .await;
+        if entry.kind == TransactionKind::BalanceAdjustment {
+            response.assert_redirect();
+        } else {
+            response.assert_invalid(&["gross_amount"]);
+        }
+    }
+    assert_eq!(balance(account.id).await, "65");
+}
