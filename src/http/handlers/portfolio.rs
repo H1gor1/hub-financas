@@ -2,11 +2,16 @@
 
 use laravel::inertia::{self, Page, props};
 
-use crate::services::portfolio;
+use crate::services::{overview, portfolio, quotes::brapi};
 
 pub async fn index() -> laravel::Result<Page> {
     let holdings = portfolio::holdings().await?;
     let summary = portfolio::summarize(&holdings);
+    let prices = overview::sparklines().await?;
+    let quote_budget = brapi::budget().await?;
 
-    Ok(inertia::render("Portfolio/Index", props! { holdings, summary }))
+    Ok(inertia::render(
+        "Portfolio/Index",
+        props! { holdings, summary, prices, quote_budget },
+    ))
 }

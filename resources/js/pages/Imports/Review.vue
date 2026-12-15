@@ -3,7 +3,8 @@ import { router } from '@inertiajs/vue3';
 import { reactive } from 'vue';
 
 import AppLayout from '@/layouts/AppLayout.vue';
-import { transactionKinds } from '@/lib/labels';
+import { valuesHidden } from '@/lib/privacy';
+import { investmentKinds, transactionKinds } from '@/lib/labels';
 
 interface Row {
     id: number;
@@ -44,15 +45,19 @@ const input = 'field';
                 <p class="text-[16px] font-[600] tracking-[-0.4px]">
                     {{ row.raw['Movimentação'] }} · {{ row.raw['Produto'] }} · {{ row.raw['Data'] }}
                 </p>
-                <p class="text-secondary">
+                <p v-if="!valuesHidden" class="text-secondary">
                     Qtd. {{ row.raw['Quantidade'] }} · Preço {{ row.raw['Preço unitário'] }} · Valor
                     {{ row.raw['Valor da Operação'] }}
                 </p>
-                <p v-if="row.message" class="mb-2 text-xs text-negative">{{ row.message }}</p>
+                <p v-if="row.message && !valuesHidden" class="mb-2 text-xs text-negative">{{ row.message }}</p>
                 <div class="flex flex-wrap gap-2">
                     <select v-model="choices[row.id].kind" :class="input">
                         <option value="" disabled>Tipo do lançamento</option>
-                        <option v-for="(label, value) in transactionKinds" :key="value" :value="value">
+                        <option
+                            v-for="(label, value) in choices[row.id].asset_id ? investmentKinds : transactionKinds"
+                            :key="value"
+                            :value="value"
+                        >
                             {{ label }}
                         </option>
                     </select>

@@ -14,6 +14,9 @@ EnvironmentFile=%h/.config/patrimonio/.env
 Environment=DB_MAX_CONNECTIONS=6
 Secret=patrimonio-database-url,type=env,target=DATABASE_URL
 Secret=patrimonio-auth-proxy,type=env,target=AUTH_PROXY_SECRET
+Secret=patrimonio-okx-api-key,type=env,target=OKX_API_KEY
+Secret=patrimonio-okx-secret-key,type=env,target=OKX_SECRET_KEY
+Secret=patrimonio-okx-passphrase,type=env,target=OKX_PASSPHRASE
 PublishPort=127.0.0.1:8090:8090
 HealthCmd=curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8090/up
 HealthInterval=30s

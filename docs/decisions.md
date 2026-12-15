@@ -159,9 +159,66 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | Na Posição B3, Renda Fixa usa `Código`, `Preço Atualizado CURVA` e `Valor Atualizado CURVA`. Ações, ETF e fundos mantêm as colunas de negociação e fechamento. | A curva acompanha o título mantido até o vencimento com menos oscilação. Quando a B3 informa `-`, o preço ou valor fica ausente, sem recorrer a MTM ou FECHAMENTO. |
 | 14/12/2026 | Importar as abas conhecidas com cabeçalho completo. Na prévia, listar as abas ignoradas e indicar a coluna faltante em cada aba incompleta. Recusar o arquivo se nenhuma aba tiver formato válido. | Uma mudança de cabeçalho não impede a conferência das demais posições. O usuário vê o que ficou de fora antes da confirmação. |
 
+## Fase 2 — UX da Visão geral
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | A marca e `/` abrem Visão geral. Investimentos e Transações completam a navegação principal. O menu de reticências reúne Contas, Ativos e Importar. | A primeira tela mostra os quatro maiores investimentos por valor e os quatro lançamentos mais recentes, ordenados por data e depois por ID. |
+| 14/12/2026 | Patrimônio total soma o valor de mercado dos ativos com preço e o dinheiro nas contas não excluídas. O custo sem preço aparece separado. | O total deve conferir com Investimentos e com o saldo em dinheiro, calculado pelos lançamentos de caixa. |
+| 14/12/2026 | A série usa posições diárias consolidadas, o último preço da Posição B3 disponível até cada data e o caixa acumulado. Se faltar preço, a série usa o custo daquele ativo e sinaliza a estimativa. | A variação compara as pontas da série, incluindo aportes e resgates. Não representa rentabilidade. A estimativa pode terminar acima do total quando há ativos sem preço. |
+| 14/12/2026 | O gráfico SVG abre em 6M e recorta os dados por calendário. Mantém o último valor conhecido nas bordas do período, sem criar saldo anterior ao primeiro registro. Os minigráficos exigem dois preços e a variação compara os dois mais recentes. | As importações são esporádicas. Dias sem dados não indicam perda de patrimônio. |
+| 14/12/2026 | As telas principais usam listas e formulários. Até 800 px, os cadastros também usam listas e edição em diálogo. A grade é carregada sob demanda no desktop. | Permite consultar e editar sem rolagem lateral. A busca e os filtros de Transações mantêm o limite anterior de 500 lançamentos. |
+| 14/12/2026 | O olho mascara dinheiro e quantidades, oculta os gráficos e suas consultas e bloqueia a edição de valores ocultos. Percentuais textuais continuam visíveis. | Evita revelar dados financeiros ao abrir detalhes ou mover o ponteiro. |
+
+## Fase 2 — rede até o notebook (Firecrawl/SearXNG)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | **Firecrawl e SearXNG rodam no notebook `serverlocal` (Debian 13, Docker Compose), ligado à VM Oracle por WireGuard puro, não Tailscale.** A VM é o lado que escuta (1 porta UDP na Security List e no firewall); o notebook inicia o túnel com `PersistentKeepalive`. | Sem conta nem servidor de coordenação de terceiros; a VM tem IP público fixo e o notebook fica atrás de NAT/CGNAT sem abrir porta no roteador. |
+| 14/12/2026 | **Firecrawl publicado só no IP do túnel** (ex.: `10.77.0.2:3002`); SearXNG só na rede interna do Docker. `AllowedIPs` e firewall limitam o acesso à VM. | A API do Firecrawl não tem autenticação e a própria doc manda não expô-la fora de rede confiável. |
+| 14/12/2026 | **Tailscale do notebook só é desligado depois que o túnel WireGuard funcionar.** | Não perder o acesso remoto no meio da troca. |
+| 14/12/2026 | **Notebook limpo** (homelab, OpenBot e WAHA removidos; backups de `nodo`, `pega-oferta` e `Ofertas` guardados fora do repo). Recursos: i5-2450M sem AVX2, 5,7 GiB RAM, ~94 GB livres, sem bateria, só Wi-Fi. | O Firecrawl vai precisar de limites de memória baixos (paralelismo 1–2) e imagens prontas do GHCR com versão fixa, em vez de compilar no notebook. |
+
 ## Pedidos do usuário em 14/12/2026 (18:45)
 
 | Data | Decisão | Por quê |
 |---|---|---|
 | 14/12/2026 | **`docs/design.md` é a base visual do painel** (topo preto, Inter, cápsulas, tema claro/escuro por `data-theme` salvo em `patrimonio-theme`, listas sem cartões, olho que oculta valores). Nome do produto continua "Patrimônio". Substitui as regras visuais da especificação onde conflitam: o guia usa violeta (`#696BFF`) como cor de marca e gradiente no preenchimento do gráfico principal. | Pedido explícito do usuário, posterior à especificação. |
 | 14/12/2026 | **Saldo de conta é sempre derivado de lançamentos, nunca um número sobrescrito.** O primeiro valor informado vira `initial_balance`; cada mudança depois vira um lançamento novo: `contribution` (entrou), `withdrawal` (saiu) ou, no botão "ajustar ao saldo real", `balance_adjustment` com a diferença. O saldo exibido = soma dos lançamentos sem ativo da conta. | Histórico completo do dinheiro em cada banco; base para lançar compras no cartão no futuro (novo tipo `expense` quando chegar a hora). |
+
+## Fase 2 — Cotações e PTAX
+
+| Decisão | Motivo |
+|---|---|
+| `crates/providers` descreve os pedidos e decodifica os contratos HTTP sem depender do app. O transporte no app usa o cliente Laravel apoiado em reqwest/rustls. | Os mesmos clientes rodam com HTTP fake nos testes. Números de mercado são lidos do JSON como texto decimal, sem converter para ponto flutuante. |
+| brapi v1 consulta um ticker por chamada, a partir das posições consolidadas positivas. Agenda em dias úteis às 08:30 de São Paulo. | A resposta v1 inclui cotação e histórico numa única chamada. O primeiro histórico pede três meses e as próximas rodadas pedem cinco dias. |
+| Cada tentativa da brapi é debitada antes de ir à rede. Reserva padrão de 200 em uma cota gratuita de 1.000. A janela segue o reset do provedor, com estimativa conservadora de 31 dias quando o header faltar. | Tentativas sem resposta também contam. O plano reinicia em seu ciclo de cobrança. O lote automático para na reserva e o botão só a consome com confirmação explícita. |
+| Um bloqueio distribuído por provedor impede sobreposição de lotes. Na brapi, há uma única repetição se a espera indicada couber no lote e houver orçamento. | Falhas de ticker preservam os preços já persistidos. Credencial recusada, cota esgotada ou bloqueio ainda vigente encerram as chamadas ao provedor. |
+| CoinGecko usa a chave Demo, consulta preços em lote e agenda às 08:35 de São Paulo. IDs padrão são sobrescrevíveis em `settings.coingecko_ids`. | O histórico diário inicial vem de `market_chart` em BRL e distingue amostras históricas de cotações do dia. Pontos seguem a data UTC da API. Se só houver preço em USD, a Carteira aplica a PTAX. |
+| A PTAX de venda USD/BRL vem do boletim diário em Olinda e é guardada em `fx_rates`. Agenda às 13:45 de São Paulo em dias úteis. | A Carteira converte com o último boletim disponível na data do preço ou antes dela. Uma posição em USD usa a PTAX diretamente; fins de semana reaproveitam o boletim mais recente. |
+| Na mesma data, a Carteira ordena manual, COTAHIST, brapi e CoinGecko. Em empate de fonte prefere a intradiária. A posição B3 importada continua como fallback. | Preserva a precedência manual e o funcionamento da fase anterior durante indisponibilidade ou ausência de dados externos. |
+
+A Carteira e o histórico da Visão geral usam a mesma seleção de cotações em BRL. O gráfico preserva os snapshots B3 anteriores ao primeiro preço de mercado e usa a mesma precedência por fonte para cada data.
+
+Fontes: [brapi v1](https://brapi.dev/docs/acoes) · [Cota brapi](https://brapi.dev/faq/quais-as-limitacoes) · [CoinGecko Demo](https://docs.coingecko.com/demo/reference/simple-price) · [Histórico CoinGecko](https://docs.coingecko.com/demo/reference/coins-id-market-chart) · [PTAX do Banco Central](https://dadosabertos.bcb.gov.br/pt_BR/dataset/dolar-americano-usd-todos-os-boletins-diarios).
+
+## Fase 2 — Cartão alimentação
+
+| Decisão | Motivo |
+|---|---|
+| Cartões e lançamentos ficam em tabelas próprias. | O benefício tem emissor livre, agenda de recarga, categorias e estornos. Mantê-lo separado evita que entre nas contas bancárias, nas importações B3 ou no patrimônio investido. O saldo aparece no próprio módulo. |
+| O saldo soma lançamentos em reais. As entradas são imutáveis no app, com origem manual e auditoria pelo mesmo trigger das contas. | Estorno integral vinculado ao gasto original e ajuste pela diferença preservam o histórico. O ajuste usa o saldo de hoje e é omitido quando a diferença é zero. Um bloqueio por cartão serializa as escritas e a unicidade do vínculo impede estorno duplicado. |
+| As categorias do MVP são mercado, restaurante, padaria, delivery e outros. Cartão inativo continua consultável. | O cadastro é simples para uso no celular. Reativar o cartão volta a habilitar lançamentos. |
+| O mês e a data de hoje usam o fuso de São Paulo. As recargas do mês somam só créditos de recarga. Gastos e categorias abatem estornos de compras do mesmo mês. | O resumo mantém o gasto líquido das compras do mês. Um estorno de compra anterior ainda aumenta o saldo atual. A média usa todos os dias decorridos no mês, incluindo hoje. |
+| O dia da recarga é limitado ao último dia do mês. Recargas registradas no mês contam para a meta esperada e a estimativa nunca vira crédito. | O orçamento diário divide o saldo positivo pelos dias de hoje até a próxima data futura de recarga, excluindo o dia da recarga e truncando nos centavos. Se ainda faltar crédito na data prevista ou depois, a projeção aplica o ritmo de gasto até a próxima data futura sem contar com a recarga faltante. |
+| Cartão alimentação fica na navegação principal, abreviado para Cartão até 1000 px. Gasto e recarga ficam ao lado do saldo, e o estorno nos detalhes do gasto. | O cartão fica a um toque no celular. Os diálogos seguem as outras telas e pedem para mostrar os valores antes de editar. |
+
+## Fase 2 — Task 5 (OKX somente leitura)
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | **Cliente OKX v5 construído sobre `laravel::http::client::Client` em `src/services/okx/`**, com allowlist HTTPS de hosts oficiais da OKX, redirecionamentos desativados (`Policy::none()` + recusa de 3xx), enum fechado `ReadOnlyEndpoint` (apenas `GET`) e type-state `OkxReadOnlyClient::verify_read_only() -> VerifiedOkxClient` exigindo exatamente 1 registro em `/account/config` com `perm == "read_only"`. | Permite interceptar 100% das chamadas nos testes com `client::fake()` sem internet, impede vazamento de cabeçalhos `OK-ACCESS-*` via redirect ou URL arbitrária e garante em tempo de compilação que nenhuma leitura ocorre sem permissão estrita `read_only`. |
+| 14/12/2026 | **Origem própria `Origin::ImportOkx` (`import_okx`)** adicionada por migração forward-only nas 6 tabelas editáveis; chave de fill usa `instId:tradeId` e candidatos são ordenados por `fillTime`/`ts`. | Separa lançamentos da OKX de `import_b3` e `api`, evita colisão de `tradeId` entre instrumentos, garante ordem cronológica para compras e vendas no mesmo dia e preserva `locked_fields` e `deleted_at`. |
+| 14/12/2026 | **Livro-razão estritamente em BRL com pendências isoladas (`pending_conversion`)**: operações em USD/USDT/USDC só entram em `transactions` quando convertidas pela PTAX na mesma execução; contrapartidas (caixa BRL / stablecoin), taxas na moeda correta e `TransferIn`/`TransferOut` são refletidas no ledger. | Impede mistura de valores em USD/cripto no cálculo de PM em BRL ou conflito de moedas em `locked_fields`, O `PtaxProvider` lê a PTAX de venda pelo serviço de cotações, a partir de `fx_rates`. |
+| 14/12/2026 | **Conciliação somente leitura após recálculo síncrono** (`dispatch_sync`), usando a última data consolidada (`account_id IS NULL`) por ativo e caixa estritamente em `BRL`; `GET /integrations/okx?live=true` nunca grava no banco. | Garante posições atualizadas mesmo com fila Redis, evita ressuscitar posição zerada na conta e mantém `GET` estritamente sem efeitos colaterais. |
+| 14/12/2026 | **Sanitização de mensagens/erros externos, sinalização de paginação truncada e segredos OKX fora do scheduler:** mensagens e `perm` são sanitizados/truncados com redação de credenciais; atingir `MAX_PAGES` grava aviso em `warnings`; `patrimonio-scheduler.container` não recebe segredos da OKX. | Reduz superfície de segredos e impede truncamento silencioso ou injeção de caracteres de controle em logs, `job_runs` e respostas HTTP. |

@@ -35,6 +35,9 @@ impl Book {
 
         match *event {
             LedgerEvent::Sell { qty, .. } if qty > held => Err(LedgerError::SellExceedsPosition { held, sold: qty }),
+            LedgerEvent::TransferOut { qty } if qty > held => {
+                Err(LedgerError::TransferExceedsPosition { held, requested: qty })
+            }
             LedgerEvent::SetPosition { qty, avg_price } => {
                 // Ajuste vale para a conta: tira o que ela tinha (ao PM atual) e põe o novo saldo...
                 let replacement = Position::from_balance(qty, avg_price)?;
@@ -63,10 +66,10 @@ impl Book {
 
     fn move_account_qty(&mut self, account: i64, event: &LedgerEvent) {
         match *event {
-            LedgerEvent::Buy { qty, .. } | LedgerEvent::Bonus { qty, .. } => {
+            LedgerEvent::Buy { qty, .. } | LedgerEvent::Bonus { qty, .. } | LedgerEvent::TransferIn { qty, .. } => {
                 *self.by_account.entry(account).or_default() += qty;
             }
-            LedgerEvent::Sell { qty, .. } => {
+            LedgerEvent::Sell { qty, .. } | LedgerEvent::TransferOut { qty } => {
                 *self.by_account.entry(account).or_default() -= qty;
             }
             LedgerEvent::Split { factor } | LedgerEvent::ReverseSplit { factor } => {

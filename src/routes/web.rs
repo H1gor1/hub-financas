@@ -1,11 +1,12 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    account_balances, accounts, assets, imports, institutions, portfolio, portfolio_exports, transactions,
+    account_balances, accounts, assets, imports, institutions, meal_card_entries, meal_cards, okx, overview, portfolio,
+    portfolio_exports, quotes, transactions,
 };
 
 pub fn routes(route: &mut Router) {
-    route.redirect("/", "/portfolio");
+    route.get("/", overview::index);
 
     route.post("/institutions", institutions::store);
     route.patch("/institutions/{institution}", institutions::update);
@@ -16,6 +17,12 @@ pub fn routes(route: &mut Router) {
     route.patch("/accounts/{account}", accounts::update);
     route.delete("/accounts/{account}", accounts::destroy);
     route.post("/accounts/{account}/balance", account_balances::store);
+
+    route.get("/meal-cards", meal_cards::index);
+    route.post("/meal-cards", meal_cards::store);
+    route.get("/meal-cards/{meal_card}", meal_cards::show);
+    route.patch("/meal-cards/{meal_card}", meal_cards::update);
+    route.post("/meal-cards/{meal_card}/entries", meal_card_entries::store);
 
     route.get("/assets", assets::index);
     route.post("/assets", assets::store);
@@ -28,6 +35,7 @@ pub fn routes(route: &mut Router) {
     route.delete("/transactions/{transaction}", transactions::destroy);
 
     route.get("/portfolio", portfolio::index);
+    route.post("/quotes/refresh", quotes::store);
     route.get("/portfolio/export.csv", portfolio_exports::csv);
     route.get("/portfolio/export.xlsx", portfolio_exports::xlsx);
 
@@ -37,6 +45,9 @@ pub fn routes(route: &mut Router) {
     route.get("/imports/{import_batch}", imports::show);
     route.post("/imports/{import_batch}/confirm", imports::confirm);
     route.post("/import-rows/{import_row}/resolve", imports::resolve);
+
+    route.get("/integrations/okx", okx::index);
+    route.post("/integrations/okx", okx::store);
 
     route.fallback(async || laravel::abort(404));
 }

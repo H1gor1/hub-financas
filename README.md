@@ -93,6 +93,23 @@ printf 'PATRIMONIO_PROXY_SECRET=%s\n' "$proxy_secret" |
 unset proxy_secret
 ```
 
+#### Credenciais da OKX API v5 (somente leitura)
+
+Crie uma API Key v5 na OKX marcando **exclusivamente** a permissão `Read` (desmarque `Trade` e `Withdraw`) e restrinja a chave por **IP Whitelist** ao IPv4 público fixo da VM Oracle. Antes de consultar saldos ou histórico, o app verifica `GET /api/v5/account/config` e **recusa** qualquer chave cujo `perm` não seja estritamente `read_only`.
+
+Grave os três segredos no Podman em uma sessão sem histórico (`set +x`). Apenas `patrimonio-web` e `patrimonio-worker` montam esses segredos (`patrimonio-scheduler` só enfileira o job). Se ainda não quiser ativar a sincronização da OKX, crie os três segredos vazios (`printf '' | podman secret create ...`): o job `sync_okx` registra `"não configurado"` em `job_runs` e segue sem erro.
+
+```sh
+set +x
+read -r -s -p "OKX_API_KEY: " okx_api_key; echo
+read -r -s -p "OKX_SECRET_KEY: " okx_secret_key; echo
+read -r -s -p "OKX_PASSPHRASE: " okx_passphrase; echo
+printf '%s' "$okx_api_key" | podman secret create patrimonio-okx-api-key -
+printf '%s' "$okx_secret_key" | podman secret create patrimonio-okx-secret-key -
+printf '%s' "$okx_passphrase" | podman secret create patrimonio-okx-passphrase -
+unset okx_api_key okx_secret_key okx_passphrase
+```
+
 Crie `~/.config/patrimonio/.env` com os valores abaixo. Em `APP_KEY`, informe `base64:` seguido do resultado de `openssl rand -base64 32`. Em `AUTH_ALLOWED_USER`, informe o login exato do Authelia. Ajuste domínio e nome de usuário nos serviços correspondentes se usar valores diferentes.
 
 ```dotenv
@@ -114,6 +131,28 @@ LOG_CHANNEL=stderr
 LOG_LEVEL=info
 INERTIA_SSR=false
 ```
+
+#### Segredos opcionais das cotações
+
+O worker usa `BRAPI_TOKEN` para brapi e `COINGECKO_API_KEY` para CoinGecko Demo. Você pode defini-los no `~/.config/patrimonio/.env` privado ou usar segredos do Podman. A PTAX do Banco Central é pública. Se faltar um token, o job correspondente registra “não configurado” em `job_runs` e segue.
+
+Para Podman, crie apenas os segredos que deseja usar. Leia cada valor de um arquivo privado do cofre ou pela entrada padrão.
+
+```sh
+podman secret create patrimonio-brapi-token /caminho/privado/brapi-token
+podman secret create patrimonio-coingecko-key /caminho/privado/coingecko-key
+install -d -m 700 ~/.config/containers/systemd/patrimonio-worker.container.d
+```
+
+Crie `~/.config/containers/systemd/patrimonio-worker.container.d/quotes.conf` com apenas as linhas dos segredos cadastrados.
+
+```ini
+[Container]
+Secret=patrimonio-brapi-token,type=env,target=BRAPI_TOKEN
+Secret=patrimonio-coingecko-key,type=env,target=COINGECKO_API_KEY
+```
+
+Em instalação existente, execute `systemctl --user daemon-reload` e reinicie `patrimonio-worker.service` após instalar o novo binário e aplicar as migrações. O web e o scheduler só despacham jobs na fila Redis. [Quadlets e drop-ins](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) · [Podman secrets em containers](https://docs.podman.io/en/latest/markdown/podman-container.unit.5.html)
 
 ### 3. Instalação das unidades e migração
 

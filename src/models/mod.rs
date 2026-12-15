@@ -2,8 +2,10 @@ mod account;
 mod asset;
 mod import;
 mod institution;
+mod meal_card;
 mod origin;
 mod position;
+mod price;
 mod system;
 mod transaction;
 mod user;
@@ -14,8 +16,10 @@ pub use import::{
     B3PositionSnapshot, ImportBatch, ImportKind, ImportRow, ImportStatus, ReviewStatus, RowAction, SnapshotSheet,
 };
 pub use institution::{Institution, InstitutionKind};
+pub use meal_card::{MealCard, MealCardEntry, MealCardKind, MealCategory, MealEntryKind};
 pub use origin::Origin;
 pub use position::{PositionDaily, RealizedGain};
+pub use price::{ApiQuota, FxRate, IntradayQuote, MarketSource, Price};
 pub use system::{AuditAction, AuditLog, JobRun, JobStatus, Setting};
 pub use transaction::{Transaction, TransactionKind};
 pub use user::{User, UserFactory};

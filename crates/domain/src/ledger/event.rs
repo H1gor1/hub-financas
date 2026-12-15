@@ -21,4 +21,8 @@ pub enum LedgerEvent {
     Bonus { qty: Decimal, unit_cost: Decimal },
     /// Fixa a posição (saldo inicial ou ajuste manual de posição).
     SetPosition { qty: Decimal, avg_price: Decimal },
+    /// Entrada por transferência externa (adiciona quantidade ao custo unitário informado ou zero).
+    TransferIn { qty: Decimal, unit_cost: Decimal },
+    /// Saída por transferência externa (retira quantidade ao PM atual do CPF, sem realizar lucro).
+    TransferOut { qty: Decimal },
 }

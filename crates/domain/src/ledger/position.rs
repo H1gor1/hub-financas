@@ -15,6 +15,8 @@ pub struct Position {
 pub enum LedgerError {
     #[error("venda de {sold} maior que a posição de {held}")]
     SellExceedsPosition { held: Decimal, sold: Decimal },
+    #[error("saída de {requested} maior que a posição de {held}")]
+    TransferExceedsPosition { held: Decimal, requested: Decimal },
     #[error("{0} precisa ser maior que zero")]
     NonPositive(&'static str),
     #[error("{0} não pode ser negativo")]
@@ -100,13 +102,35 @@ pub fn apply(pos: &Position, ev: &LedgerEvent) -> Result<(Position, Option<Reali
                 None,
             ))
         }
-        LedgerEvent::Bonus { qty, unit_cost } => {
+        LedgerEvent::Bonus { qty, unit_cost } | LedgerEvent::TransferIn { qty, unit_cost } => {
             non_negative(unit_cost, "custo unitário")?;
             positive(qty, "quantidade")?;
             Ok((
                 Position {
                     qty: pos.qty + qty,
                     total_cost: pos.total_cost + qty * unit_cost,
+                },
+                None,
+            ))
+        }
+        LedgerEvent::TransferOut { qty } => {
+            positive(qty, "quantidade")?;
+            if qty > pos.qty {
+                return Err(LedgerError::TransferExceedsPosition {
+                    held: pos.qty,
+                    requested: qty,
+                });
+            }
+            let remaining = pos.qty - qty;
+            let cost = if remaining.is_zero() {
+                pos.total_cost
+            } else {
+                qty * pos.avg_price()
+            };
+            Ok((
+                Position {
+                    qty: remaining,
+                    total_cost: pos.total_cost - cost,
                 },
                 None,
             ))

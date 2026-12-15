@@ -21,6 +21,7 @@ pub struct Holding {
     pub total_cost: Decimal,
     pub last_price: Option<Decimal>,
     pub price_on: Option<Date>,
+    pub price_source: Option<String>,
     pub market_value: Option<Decimal>,
     pub result: Option<Decimal>,
     /// Fração (0.1 = 10%), como o `formatPct` do front espera.
@@ -38,22 +39,20 @@ pub struct Summary {
 }
 
 pub async fn holdings() -> laravel::Result<Vec<Holding>> {
-    // Contas zeradas somem da foto diária. Só vale a custódia na data do último consolidado.
+    // Cada lateral avalia um ativo e preserva o snapshot B3 como último recurso.
+    let today = crate::services::quotes::local_date(laravel::now().timestamp())?;
     let rows = db::query!(
         "WITH latest AS ( \
              SELECT DISTINCT ON (asset_id) asset_id, on_date, quantity, total_cost, avg_price \
              FROM positions_daily \
              WHERE account_id IS NULL \
              ORDER BY asset_id, on_date DESC \
-         ), prices AS ( \
-             SELECT DISTINCT ON (upper(code)) upper(code) AS code, close_price, snapshot_on \
-             FROM b3_position_snapshots \
-             WHERE close_price IS NOT NULL \
-             ORDER BY upper(code), snapshot_on DESC, id DESC \
-         ) \
-         SELECT a.id, a.symbol, a.name, a.class::text AS class, \
-                total.quantity, total.avg_price, total.total_cost, \
-                prices.close_price, prices.snapshot_on, \
+         )
+         SELECT a.id, a.symbol, a.name, a.class::text AS class,
+                total.quantity, total.avg_price, total.total_cost,
+                COALESCE(quote.brl, snapshot.close_price) AS close_price,
+                COALESCE(quote.on_date, snapshot.snapshot_on) AS price_on,
+                COALESCE(quote.source, CASE WHEN snapshot.close_price IS NOT NULL THEN 'b3_snapshot' END) AS price_source,
                 coalesce(( \
                     SELECT string_agg(acc.name, ', ' ORDER BY acc.name) \
                     FROM positions_daily per_account JOIN accounts acc ON acc.id = per_account.account_id \
@@ -62,7 +61,18 @@ pub async fn holdings() -> laravel::Result<Vec<Holding>> {
                 ), '') AS accounts \
          FROM latest total \
          JOIN assets a ON a.id = total.asset_id \
-         LEFT JOIN prices ON prices.code = upper(a.symbol) \
+         LEFT JOIN LATERAL (
+             SELECT on_date, source, brl FROM market_prices_brl
+             WHERE asset_id = a.id AND on_date <= {today}
+             ORDER BY on_date DESC, source_priority, live DESC, quote_time DESC
+             LIMIT 1
+         ) quote ON true
+         LEFT JOIN LATERAL (
+             SELECT s.close_price, s.snapshot_on
+             FROM b3_position_snapshots s
+             WHERE quote.brl IS NULL AND upper(s.code) = upper(a.symbol) AND s.close_price IS NOT NULL
+             ORDER BY s.snapshot_on DESC, s.id DESC LIMIT 1
+         ) snapshot ON true
          WHERE total.quantity > 0 AND a.deleted_at IS NULL \
          ORDER BY a.class, a.symbol"
     )
@@ -91,7 +101,8 @@ pub async fn holdings() -> laravel::Result<Vec<Holding>> {
                 avg_price: avg_price.normalized(),
                 total_cost,
                 last_price: last_price.map(|price| price.normalized()),
-                price_on: row.try_get("snapshot_on")?,
+                price_on: row.try_get("price_on")?,
+                price_source: row.try_get("price_source")?,
                 market_value,
                 result,
             })

@@ -233,3 +233,254 @@ body {
         }
     }
 }
+
+button:not(:disabled),
+select {
+    cursor: pointer;
+}
+:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+}
+.hero-summary {
+    display: grid;
+    grid-template-columns: 45% 55%;
+    align-items: center;
+    padding: 58px 0 62px;
+}
+.hero-change {
+    font-weight: 510;
+}
+.hero-change small {
+    font-size: 14px;
+    font-weight: 400;
+    color: var(--hero-muted);
+}
+.primary-action,
+.more,
+.close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 49px;
+    border-radius: 99px;
+    transition: opacity 180ms ease;
+}
+.primary-action {
+    gap: 9px;
+    padding: 0 23px;
+    background: white;
+    color: black;
+    font-weight: 565;
+}
+.more {
+    width: 49px;
+    background: var(--hero-control);
+    color: white;
+    flex-shrink: 0;
+}
+.close {
+    width: 35px;
+    height: 35px;
+    color: var(--close-icon);
+    background: var(--close);
+    flex-shrink: 0;
+}
+.primary-action:hover,
+.more:hover,
+.close:hover,
+.periods button:hover {
+    opacity: 0.75;
+}
+.overview-lists {
+    display: grid;
+    grid-template-columns: 1.14fr 1fr;
+    gap: 7%;
+}
+.overview-lists section {
+    min-width: 0;
+}
+.list-title {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 15px;
+}
+.list-title .section-title {
+    margin: 0;
+}
+.single-list {
+    max-width: 820px;
+    margin: auto;
+}
+.single-list .record {
+    min-height: 79px;
+}
+.record {
+    display: flex;
+    width: 100%;
+    text-align: left;
+    gap: 12px;
+    align-items: center;
+    min-height: 84px;
+    padding: 10px 0;
+}
+.initials {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    font-size: 15px;
+    font-weight: 680;
+    letter-spacing: -0.6px;
+}
+.record-name {
+    flex: 1;
+    min-width: 0;
+}
+.record-value {
+    text-align: right;
+    min-width: 30%;
+    max-width: 52%;
+    overflow-wrap: anywhere;
+}
+.record strong,
+.record small {
+    display: block;
+    line-height: 1.25;
+}
+.record strong {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.4px;
+}
+.record small {
+    margin-top: 5px;
+    font-size: 14px;
+    font-weight: 420;
+}
+.record small:not(.text-positive, .text-negative) {
+    color: var(--secondary);
+}
+.record-name > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.spark {
+    width: 23%;
+    max-width: 116px;
+    flex-shrink: 1;
+}
+.empty {
+    color: var(--secondary);
+    padding: 24px 0;
+    font-size: 15px;
+}
+.panel {
+    position: fixed;
+    margin: auto;
+    padding: 0;
+    width: min(440px, 94%);
+    max-height: 92dvh;
+    max-width: none;
+    border-radius: 24px;
+    background: var(--dialog);
+    color: var(--ink);
+    overscroll-behavior: contain;
+}
+.panel::backdrop {
+    background: var(--backdrop);
+}
+html:has(dialog[open]) {
+    overflow: hidden;
+}
+.details {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 15px;
+}
+.details dt {
+    color: var(--dialog-copy);
+}
+.details dd {
+    text-align: right;
+    font-weight: 550;
+    overflow-wrap: anywhere;
+}
+.dialog-form {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+.dialog-form label {
+    display: grid;
+    gap: 7px;
+    font-size: 14px;
+}
+.dialog-form .field {
+    padding: 14px;
+    width: 100%;
+    min-width: 0;
+    font-size: 16px;
+}
+.dialog-form .btn {
+    height: 49px;
+    font-size: 16px;
+}
+@media (max-width: 1000px) {
+    .hero-summary {
+        grid-template-columns: 46% 54%;
+    }
+    .hero-change {
+        font-size: 14px;
+    }
+    .overview-lists {
+        gap: 4%;
+    }
+    .spark {
+        width: 18%;
+    }
+}
+@media (max-width: 800px) {
+    .hero-summary,
+    .overview-lists {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 38px;
+    }
+    .hero-summary {
+        padding: 32px 0;
+    }
+    .record {
+        min-height: 76px;
+    }
+    .initials {
+        width: 40px;
+        height: 40px;
+        font-size: 14px;
+    }
+    .record strong {
+        font-size: 15px;
+    }
+    .record small {
+        font-size: 13px;
+    }
+    .field {
+        max-width: 100%;
+    }
+    .list-title .btn {
+        padding-inline: 12px;
+        font-size: 13px;
+    }
+}
+@media (max-width: 380px) {
+    .spark {
+        display: none;
+    }
+    .hero-change small {
+        font-size: 12px;
+    }
+}
