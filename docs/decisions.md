@@ -159,6 +159,17 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | 14/12/2026 | Na Posição B3, Renda Fixa usa `Código`, `Preço Atualizado CURVA` e `Valor Atualizado CURVA`. Ações, ETF e fundos mantêm as colunas de negociação e fechamento. | A curva acompanha o título mantido até o vencimento com menos oscilação. Quando a B3 informa `-`, o preço ou valor fica ausente, sem recorrer a MTM ou FECHAMENTO. |
 | 14/12/2026 | Importar as abas conhecidas com cabeçalho completo. Na prévia, listar as abas ignoradas e indicar a coluna faltante em cada aba incompleta. Recusar o arquivo se nenhuma aba tiver formato válido. | Uma mudança de cabeçalho não impede a conferência das demais posições. O usuário vê o que ficou de fora antes da confirmação. |
 
+## Fase 2 — UX da Visão geral
+
+| Data | Decisão | Por quê |
+|---|---|---|
+| 14/12/2026 | A marca e `/` abrem Visão geral. Investimentos e Transações completam a navegação principal. O menu de reticências reúne Contas, Ativos e Importar. | A primeira tela mostra os quatro maiores investimentos por valor e os quatro lançamentos mais recentes, ordenados por data e depois por ID. |
+| 14/12/2026 | Patrimônio total soma o valor de mercado dos ativos com preço e o dinheiro nas contas não excluídas. O custo sem preço aparece separado. | O total deve conferir com Investimentos e com o saldo em dinheiro, calculado pelos lançamentos de caixa. |
+| 14/12/2026 | A série usa posições diárias consolidadas, o último preço da Posição B3 disponível até cada data e o caixa acumulado. Se faltar preço, a série usa o custo daquele ativo e sinaliza a estimativa. | A variação compara as pontas da série, incluindo aportes e resgates. Não representa rentabilidade. A estimativa pode terminar acima do total quando há ativos sem preço. |
+| 14/12/2026 | O gráfico SVG abre em 6M e recorta os dados por calendário. Mantém o último valor conhecido nas bordas do período, sem criar saldo anterior ao primeiro registro. Os minigráficos exigem dois preços e a variação compara os dois mais recentes. | As importações são esporádicas. Dias sem dados não indicam perda de patrimônio. |
+| 14/12/2026 | As telas principais usam listas e formulários. Até 800 px, os cadastros também usam listas e edição em diálogo. A grade é carregada sob demanda no desktop. | Permite consultar e editar sem rolagem lateral. A busca e os filtros de Transações mantêm o limite anterior de 500 lançamentos. |
+| 14/12/2026 | O olho mascara dinheiro e quantidades, oculta os gráficos e suas consultas e bloqueia a edição de valores ocultos. Percentuais textuais continuam visíveis. | Evita revelar dados financeiros ao abrir detalhes ou mover o ponteiro. |
+
 ## Pedidos do usuário em 14/12/2026 (18:45)
 
 | Data | Decisão | Por quê |
@@ -179,3 +190,14 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | Na mesma data, a Carteira ordena manual, COTAHIST, brapi e CoinGecko. Em empate de fonte prefere a intradiária. A posição B3 importada continua como fallback. | Preserva a precedência manual e o funcionamento da fase anterior durante indisponibilidade ou ausência de dados externos. |
 
 Fontes: [brapi v1](https://brapi.dev/docs/acoes) · [Cota brapi](https://brapi.dev/faq/quais-as-limitacoes) · [CoinGecko Demo](https://docs.coingecko.com/demo/reference/simple-price) · [Histórico CoinGecko](https://docs.coingecko.com/demo/reference/coins-id-market-chart) · [PTAX do Banco Central](https://dadosabertos.bcb.gov.br/pt_BR/dataset/dolar-americano-usd-todos-os-boletins-diarios).
+
+## Fase 2 — Cartão alimentação
+
+| Decisão | Motivo |
+|---|---|
+| Cartões e lançamentos ficam em tabelas próprias. | O benefício tem emissor livre, agenda de recarga, categorias e estornos. Mantê-lo separado evita que entre nas contas bancárias, nas importações B3 ou no patrimônio investido. O saldo aparece no próprio módulo. |
+| O saldo soma lançamentos em reais. As entradas são imutáveis no app, com origem manual e auditoria pelo mesmo trigger das contas. | Estorno integral vinculado ao gasto original e ajuste pela diferença preservam o histórico. O ajuste usa o saldo de hoje e é omitido quando a diferença é zero. Um bloqueio por cartão serializa as escritas e a unicidade do vínculo impede estorno duplicado. |
+| As categorias do MVP são mercado, restaurante, padaria, delivery e outros. Cartão inativo continua consultável. | O cadastro é simples para uso no celular. Reativar o cartão volta a habilitar lançamentos. |
+| O mês e a data de hoje usam o fuso de São Paulo. As recargas do mês somam só créditos de recarga. Gastos e categorias abatem estornos de compras do mesmo mês. | O resumo mantém o gasto líquido das compras do mês. Um estorno de compra anterior ainda aumenta o saldo atual. A média usa todos os dias decorridos no mês, incluindo hoje. |
+| O dia da recarga é limitado ao último dia do mês. Recargas registradas no mês contam para a meta esperada e a estimativa nunca vira crédito. | O orçamento diário divide o saldo positivo pelos dias de hoje até a próxima data futura de recarga, excluindo o dia da recarga e truncando nos centavos. Se ainda faltar crédito na data prevista ou depois, a projeção aplica o ritmo de gasto até a próxima data futura sem contar com a recarga faltante. |
+| Cartão alimentação fica na navegação principal, abreviado para Cartão até 1000 px. Gasto e recarga ficam ao lado do saldo, e o estorno nos detalhes do gasto. | O cartão fica a um toque no celular. Os diálogos seguem as outras telas e pedem para mostrar os valores antes de editar. |

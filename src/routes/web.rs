@@ -1,11 +1,12 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    account_balances, accounts, assets, imports, institutions, portfolio, portfolio_exports, quotes, transactions,
+    account_balances, accounts, assets, imports, institutions, meal_card_entries, meal_cards, overview, portfolio,
+    portfolio_exports, quotes, transactions,
 };
 
 pub fn routes(route: &mut Router) {
-    route.redirect("/", "/portfolio");
+    route.get("/", overview::index);
 
     route.post("/institutions", institutions::store);
     route.patch("/institutions/{institution}", institutions::update);
@@ -16,6 +17,12 @@ pub fn routes(route: &mut Router) {
     route.patch("/accounts/{account}", accounts::update);
     route.delete("/accounts/{account}", accounts::destroy);
     route.post("/accounts/{account}/balance", account_balances::store);
+
+    route.get("/meal-cards", meal_cards::index);
+    route.post("/meal-cards", meal_cards::store);
+    route.get("/meal-cards/{meal_card}", meal_cards::show);
+    route.patch("/meal-cards/{meal_card}", meal_cards::update);
+    route.post("/meal-cards/{meal_card}/entries", meal_card_entries::store);
 
     route.get("/assets", assets::index);
     route.post("/assets", assets::store);

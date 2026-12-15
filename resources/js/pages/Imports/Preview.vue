@@ -3,6 +3,7 @@ import { Link, router } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
 import AppLayout from '@/layouts/AppLayout.vue';
+import { valuesHidden, MASKED_QUANTITY } from '@/lib/privacy';
 import { formatQuantity } from '@/lib/format';
 import { importKinds, rowActions } from '@/lib/labels';
 
@@ -106,11 +107,22 @@ function confirm() {
         <section v-if="divergences.length" class="mb-8">
             <h2 class="section-title">Posição B3 × posição calculada</h2>
             <ul class="text-sm">
-                <li v-for="d in divergences" :key="d.code" class="row flex min-h-[56px] items-center gap-4 py-2">
+                <li
+                    v-for="d in divergences"
+                    :key="d.code"
+                    class="row flex flex-wrap min-h-[56px] items-center gap-4 py-2"
+                >
                     <span class="w-24 font-medium">{{ d.code }}</span>
-                    <span class="num">B3: {{ formatQuantity(d.b3_quantity) }}</span>
+                    <span class="num">B3: {{ valuesHidden ? MASKED_QUANTITY : formatQuantity(d.b3_quantity) }}</span>
                     <span class="num">
-                        Calculado: {{ d.computed_quantity === null ? '—' : formatQuantity(d.computed_quantity) }}
+                        Calculado:
+                        {{
+                            d.computed_quantity === null
+                                ? '—'
+                                : valuesHidden
+                                  ? MASKED_QUANTITY
+                                  : formatQuantity(d.computed_quantity)
+                        }}
                     </span>
                     <span :class="d.matches ? 'text-positive' : 'text-negative'">
                         {{ d.matches ? 'bate' : 'diverge' }}
@@ -119,30 +131,47 @@ function confirm() {
             </ul>
         </section>
 
-        <div class="mb-6 overflow-x-auto">
-            <table class="w-full text-left text-sm">
-                <thead class="text-secondary">
-                    <tr>
-                        <th class="py-2 pr-3 font-[510]">Linha</th>
-                        <th class="py-2 pr-3 font-[510]">Situação</th>
-                        <th v-for="col in columns" :key="col" class="py-2 pr-3 whitespace-nowrap">{{ col }}</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-divider">
-                    <tr v-for="row in rows" :key="row.id">
-                        <td class="num py-2 pr-3">{{ row.line }}</td>
-                        <td class="py-2 pr-3">
-                            <span :class="tone[row.action]">{{ rowActions[row.action] ?? row.action }}</span>
-                            <span v-if="row.message" class="block text-xs text-secondary">{{ row.message }}</span>
-                        </td>
-                        <td v-for="col in columns" :key="col" class="py-2 pr-3 whitespace-nowrap">
-                            {{ row.raw[col] }}
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
-        </div>
-
+        <p v-if="valuesHidden" class="mb-6 text-secondary">Mostre os valores para conferir as linhas importadas.</p>
+        <template v-else>
+            <div class="mb-6 min-[801px]:hidden">
+                <details v-for="row in rows" :key="row.id" class="row py-4">
+                    <summary class="cursor-pointer">
+                        Linha {{ row.line }} · {{ rowActions[row.action] ?? row.action }} ·
+                        {{ row.raw['Código de Negociação'] || row.raw['Código'] || row.raw['Produto'] }}
+                    </summary>
+                    <p v-if="row.message" class="my-2 text-sm text-secondary">{{ row.message }}</p>
+                    <dl class="mt-4 grid grid-cols-2 gap-3 text-sm">
+                        <template v-for="(value, col) in row.raw" :key="col"
+                            ><dt class="text-secondary">{{ col }}</dt>
+                            <dd class="text-right wrap-anywhere">{{ value || '—' }}</dd></template
+                        >
+                    </dl>
+                </details>
+            </div>
+            <div class="mb-6 overflow-x-auto max-[800px]:hidden">
+                <table class="w-full text-left text-sm">
+                    <thead class="text-secondary">
+                        <tr>
+                            <th class="py-2 pr-3 font-[510]">Linha</th>
+                            <th class="py-2 pr-3 font-[510]">Situação</th>
+                            <th v-for="col in columns" :key="col" class="py-2 pr-3 whitespace-nowrap">{{ col }}</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-divider">
+                        <tr v-for="row in rows" :key="row.id">
+                            <td class="num py-2 pr-3">{{ row.line }}</td>
+                            <td class="py-2 pr-3">
+                                <span :class="tone[row.action]">{{ rowActions[row.action] ?? row.action }}</span>
+                                <span v-if="row.message" class="block text-xs text-secondary">{{ row.message }}</span>
+                            </td>
+                            <td v-for="col in columns" :key="col" class="py-2 pr-3 whitespace-nowrap">
+                                {{ row.raw[col] }}
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </template>
         <button v-if="isPreview" type="button" class="btn btn-action" @click="confirm">Confirmar importação</button>
     </AppLayout>
 </template>

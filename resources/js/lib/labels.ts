@@ -41,12 +41,12 @@ export const transactionKinds: Record<string, string> = {
     buy: 'Compra',
     sell: 'Venda',
     dividend: 'Dividendo',
-    jcp: 'JCP',
-    fii_income: 'Rendimento FII',
-    contribution: 'Aporte',
-    withdrawal: 'Resgate',
-    transfer_out: 'Transferência (saída)',
-    transfer_in: 'Transferência (entrada)',
+    jcp: 'Juros sobre capital próprio',
+    fii_income: 'Rendimento de FII',
+    contribution: 'Entrada',
+    withdrawal: 'Saída',
+    transfer_out: 'Transferência enviada',
+    transfer_in: 'Transferência recebida',
     fee: 'Taxa',
     split: 'Desdobramento',
     reverse_split: 'Grupamento',
@@ -55,6 +55,12 @@ export const transactionKinds: Record<string, string> = {
     interest: 'Juros',
     initial_balance: 'Saldo inicial',
     position_adjustment: 'Ajuste de posição',
+};
+
+export const investmentKinds: Record<string, string> = {
+    ...transactionKinds,
+    contribution: 'Aporte',
+    withdrawal: 'Resgate',
 };
 
 export const importKinds: Record<string, string> = {
