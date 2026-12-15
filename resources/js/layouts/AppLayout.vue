@@ -15,6 +15,7 @@ const links = [
     { href: '/', label: 'Visão geral' },
     { href: '/portfolio', label: 'Investimentos' },
     { href: '/transactions', label: 'Transações' },
+    { href: '/meal-cards', label: 'Cartão alimentação', short: 'Cartão' },
 ];
 
 const page = usePage();
@@ -46,11 +47,16 @@ const dark = computed(() => theme.value === 'dark');
                         v-for="link in links"
                         :key="link.href"
                         :href="link.href"
+                        :aria-label="link.label"
                         :aria-current="isActive(link.href) ? 'page' : undefined"
-                        class="flex h-[41px] shrink-0 items-center rounded-[99px] px-[19px] text-[15px] font-[510] transition-opacity duration-[180ms] hover:opacity-75 max-[800px]:text-[14px] max-[800px]:px-3 max-[380px]:px-[6px] max-[380px]:text-[13px]"
+                        class="flex h-[41px] shrink-0 items-center rounded-[99px] px-[19px] text-[15px] font-[510] transition-opacity duration-[180ms] hover:opacity-75 max-[1000px]:text-[14px] max-[1000px]:px-3 max-[440px]:px-[6px] max-[440px]:text-[13px] max-[360px]:px-[3px] max-[360px]:text-[12px]"
                         :class="isActive(link.href) ? 'bg-hero-control text-hero-text' : 'text-hero-nav'"
                     >
-                        {{ link.label }}
+                        <template v-if="link.short"
+                            ><span class="max-[1000px]:hidden">{{ link.label }}</span
+                            ><span class="min-[1001px]:hidden">{{ link.short }}</span></template
+                        >
+                        <template v-else>{{ link.label }}</template>
                     </Link>
                 </nav>
 
