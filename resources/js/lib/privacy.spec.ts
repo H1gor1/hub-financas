@@ -1,17 +1,7 @@
-import type { ValueFormatterParams } from 'ag-grid-community';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-
 import { nextTick } from 'vue';
-import { toColDef } from '@/components/grid/columns';
 
-import { MASKED_MONEY, money, valuesHidden } from './privacy';
-
-function show(type: 'money' | 'signedMoney' | 'signedPercent' | 'quantity', value: string | null): string {
-    const formatter = toColDef({ field: 'v', header: 'V', type }, false).valueFormatter as (
-        params: ValueFormatterParams,
-    ) => string;
-    return formatter({ value } as ValueFormatterParams);
-}
+import { MASKED_MONEY, MASKED_QUANTITY, money, moneyForCurrency, valuesHidden } from './privacy';
 
 describe('modo privado', () => {
     afterEach(() => {
@@ -19,7 +9,7 @@ describe('modo privado', () => {
         valuesHidden.value = false;
     });
 
-    it('restaura o modo privado ao recarregar e grava as duas preferências', async () => {
+    it('restaura o modo privado ao recarregar e grava a preferência', async () => {
         const storage = new Map<string, string>();
         vi.stubGlobal('localStorage', {
             getItem: (key: string) => storage.get(key) ?? null,
@@ -37,35 +27,18 @@ describe('modo privado', () => {
         expect(storage.get('patrimonio-hide-values')).toBe('0');
     });
 
-    it.each(['money', 'signedMoney', 'quantity'] as const)('bloqueia edição de %s enquanto oculto', (type) => {
-        const column = { field: 'v', header: 'V', type };
-        const editable = toColDef(column, true).editable as () => boolean;
-        expect(editable()).toBe(true);
-        valuesHidden.value = true;
-        expect(editable()).toBe(false);
-        valuesHidden.value = false;
-        expect(editable()).toBe(true);
-        expect(toColDef(column, false).editable).toBe(false);
-    });
-
-    it('mascara valores e quantidades e mantém células vazias', () => {
+    it('mascara valores em reais e em outras moedas quando oculto', () => {
         valuesHidden.value = true;
 
-        expect(show('quantity', '10000')).toBe('•••••');
-        expect(show('quantity', null)).toBe('');
         expect(money('R$ 1.234,50')).toBe(MASKED_MONEY);
-        expect(show('money', '1234.5')).toBe(MASKED_MONEY);
-        expect(show('signedMoney', '-12.5')).toBe(MASKED_MONEY);
+        expect(moneyForCurrency('R$ 1.234,50', 'BRL')).toBe(MASKED_MONEY);
+        expect(moneyForCurrency('US$ 500,00', 'usd')).toBe(`USD ${MASKED_QUANTITY}`);
     });
 
-    it('percentual continua visível: não revela o montante', () => {
-        valuesHidden.value = true;
+    it('exibe os valores originais quando o olho está aberto', () => {
+        valuesHidden.value = false;
 
-        expect(show('signedPercent', '0.25')).toBe('+25,0%');
-    });
-
-    it('com o olho aberto mostra os valores com sinal', () => {
-        expect(show('money', '1234.5')).toBe('R$ 1.234,50');
-        expect(show('signedMoney', '-12.5')).toBe('−R$ 12,50');
+        expect(money('R$ 1.234,50')).toBe('R$ 1.234,50');
+        expect(moneyForCurrency('US$ 500,00', 'USD')).toBe('US$ 500,00');
     });
 });

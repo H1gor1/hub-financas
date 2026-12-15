@@ -66,6 +66,31 @@ impl<T: Transport> CoinGeckoClient<T> {
             })
             .collect())
     }
+
+    pub async fn market_images(&self, ids: &[String]) -> Result<BTreeMap<String, String>, ProviderError> {
+        let mut url = http::endpoint(&self.base_url, &["coins", "markets"])?;
+        url.query_pairs_mut()
+            .append_pair("vs_currency", "brl")
+            .append_pair("ids", &ids.join(","))
+            .append_pair("per_page", &ids.len().clamp(1, 250).to_string())
+            .append_pair("page", "1");
+        let response = self.transport.get(url, &[("x-cg-demo-api-key", &self.api_key)]).await?;
+        http::status(&response)?;
+        let coins: Vec<CoinMarket> = http::json(&response)?;
+        Ok(coins
+            .into_iter()
+            .filter_map(|coin| {
+                let image = coin.image?.trim().to_owned();
+                (!image.is_empty()).then_some((coin.id, image))
+            })
+            .collect())
+    }
+}
+
+#[derive(Deserialize)]
+struct CoinMarket {
+    id: String,
+    image: Option<String>,
 }
 
 #[derive(Deserialize)]

@@ -4,26 +4,30 @@ import { computed, ref } from 'vue';
 import { amount, relativeDate, transactionLabels, type Entry, type Options } from '@/lib/dashboard';
 import { formatDate, formatSigned, formatQuantity, formatBRL } from '@/lib/format';
 import { MASKED_QUANTITY, money, valuesHidden } from '@/lib/privacy';
-import Initials from './Initials.vue';
+import AssetAvatar from './AssetAvatar.vue';
+import LoadingSpinner from './LoadingSpinner.vue';
 import PanelDialog from './PanelDialog.vue';
 import TransactionForm from './TransactionForm.vue';
+import { notify } from '@/lib/toast';
 
 const props = defineProps<Options & { transactions: Entry[]; filters?: boolean }>();
 const filter = ref('Todas');
 const search = ref('');
 const entries = computed(() => {
     const accounts = new Map(props.accounts.map((a) => [a.id, a.name]));
-    const assets = new Map(props.assets.map((a) => [a.id, a.symbol]));
+    const assets = new Map(props.assets.map((a) => [a.id, a]));
     return props.transactions.map((entry) => {
-        const symbol = assets.get(entry.asset_id ?? 0);
+        const asset = entry.asset_id != null ? assets.get(entry.asset_id) : undefined;
+        const symbol = asset?.symbol;
         const account = accounts.get(entry.account_id) ?? 'Conta excluída';
-        return { entry, account, symbol, ...transactionLabels(entry, account, symbol), value: amount(entry) };
+        return { entry, account, asset, symbol, ...transactionLabels(entry, account, symbol), value: amount(entry) };
     });
 });
 type Row = (typeof entries.value)[number];
 const selected = ref<Row>();
 const editing = ref<Entry>();
 const removing = ref(false);
+const deleting = ref(false);
 const visible = computed(() =>
     entries.value.filter((row) => {
         if (filter.value === 'Entradas' && !(Number(row.value) > 0)) return false;
@@ -40,10 +44,15 @@ function display(row: Row) {
     return '—';
 }
 function remove(row: Row) {
+    deleting.value = true;
     router.delete(`/transactions/${row.entry.id}`, {
         preserveScroll: true,
         onSuccess: () => {
+            notify('Transação excluída', 'info');
             selected.value = undefined;
+        },
+        onFinish: () => {
+            deleting.value = false;
         },
     });
 }
@@ -83,7 +92,12 @@ function remove(row: Row) {
                 removing = false;
             "
         >
-            <Initials :name="row.symbol || row.title" />
+            <AssetAvatar
+                :name="row.symbol || row.title"
+                :logo-url="row.asset?.logo_url"
+                :asset-class="row.asset?.class"
+                :alt="row.symbol ? `Logo de ${row.symbol}` : undefined"
+            />
             <span class="record-name"><strong>{{ row.title }}</strong><small>{{ row.subtitle }}</small></span>
             <span class="record-value"
                 ><strong :class="Number(row.value) > 0 ? 'text-positive' : ''">{{ display(row) }}</strong
@@ -127,12 +141,20 @@ function remove(row: Row) {
         <div v-if="!valuesHidden" class="mt-7 flex flex-wrap gap-3">
             <template v-if="removing"
                 ><p class="w-full">Excluir esta transação?</p>
-                <button class="btn btn-action" @click="remove(selected)">Confirmar exclusão</button>
-                <button class="btn btn-control" @click="removing = false">Cancelar</button></template
+                <button
+                    class="btn btn-action min-h-11"
+                    :disabled="deleting"
+                    :aria-busy="deleting || undefined"
+                    @click="remove(selected)"
+                >
+                    <LoadingSpinner v-if="deleting" />
+                    {{ deleting ? 'Excluindo…' : 'Confirmar exclusão' }}
+                </button>
+                <button class="btn btn-control min-h-11" @click="removing = false">Cancelar</button></template
             >
             <template v-else
                 ><button
-                    class="btn btn-action"
+                    class="btn btn-action min-h-11"
                     @click="
                         editing = selected.entry;
                         selected = undefined;
@@ -140,7 +162,7 @@ function remove(row: Row) {
                 >
                     Editar
                 </button>
-                <button class="btn btn-control" @click="removing = true">Excluir</button></template
+                <button class="btn btn-control min-h-11" @click="removing = true">Excluir</button></template
             >
         </div>
     </PanelDialog>

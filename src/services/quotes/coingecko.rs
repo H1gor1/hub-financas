@@ -11,19 +11,14 @@ use rust_decimal::Decimal;
 
 use super::{Http, SyncReport, held_assets, setting, tracked, write_history, write_intraday};
 use crate::config::services::CoinGecko;
+use crate::jobs::FetchAssetLogo;
 use crate::models::{Asset, AssetClass, MarketSource, Price, PriceSource};
+use crate::services::logos;
 
 pub async fn sync() -> laravel::Result<()> {
     tracked("sync_coingecko_quotes", async {
-        let app = laravel::config();
-        let config = app.section::<CoinGecko>();
-        let Some(api_key) = config.api_key.as_ref().filter(|key| !key.trim().is_empty()) else {
+        let Some(client) = configured_client() else {
             return Ok(SyncReport::notice("CoinGecko não configurado"));
-        };
-        let client = CoinGeckoClient {
-            transport: Http::new(),
-            base_url: config.base_url.clone().unwrap_or_else(|| BASE_URL.into()),
-            api_key: api_key.trim().to_owned(),
         };
         let result = cache::lock("patrimonio:sync_coingecko_quotes", 21.minutes())?
             .get(async || batch(&client).await)
@@ -31,6 +26,102 @@ pub async fn sync() -> laravel::Result<()> {
         Ok(result.unwrap_or_else(|| SyncReport::notice("Já existe uma atualização do CoinGecko em andamento")))
     })
     .await
+}
+
+pub async fn sync_logos() -> laravel::Result<()> {
+    tracked("sync_coingecko_logos", async {
+        let Some(client) = configured_client() else {
+            return Ok(SyncReport::notice("CoinGecko não configurado"));
+        };
+        let result = cache::lock("patrimonio:sync_coingecko_logos", 10.minutes())?
+            .get(async || batch_logos(&client).await)
+            .await?;
+        Ok(result.unwrap_or_else(|| SyncReport::notice("Já existe uma busca de logos do CoinGecko em andamento")))
+    })
+    .await
+}
+
+fn configured_client() -> Option<CoinGeckoClient<Http>> {
+    let app = laravel::config();
+    let config = app.section::<CoinGecko>();
+    let api_key = config.api_key.as_ref().filter(|key| !key.trim().is_empty())?;
+    Some(CoinGeckoClient {
+        transport: Http::new(),
+        base_url: config.base_url.clone().unwrap_or_else(|| BASE_URL.into()),
+        api_key: api_key.trim().to_owned(),
+    })
+}
+
+async fn batch_logos(client: &CoinGeckoClient<Http>) -> laravel::Result<SyncReport> {
+    let now = laravel::now().timestamp();
+    let overrides = setting("coingecko_ids").await?.unwrap_or_default();
+    let candidates = Asset::query()
+        .filter(
+            Asset::deleted_at.is_null()
+                & Asset::class.eq(AssetClass::Crypto)
+                & Asset::price_source.eq(PriceSource::Coingecko),
+        )
+        .order_by(Asset::symbol)
+        .get()
+        .await?;
+
+    let mut groups = BTreeMap::<String, Vec<Asset>>::new();
+    let mut report = SyncReport::default();
+
+    for asset in candidates {
+        if !logos::needs_refresh(&asset, now) || logos::in_cooldown(&logos::asset_cooldown_key(asset.id)).await {
+            continue;
+        }
+        let symbol = asset.symbol.to_ascii_uppercase();
+        let id = overrides
+            .get(&symbol)
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| default_id(&symbol));
+        let Some(id) = id.filter(|id| valid_id(id)) else {
+            continue;
+        };
+        if logos::in_cooldown(&logos::coingecko_cooldown_key(id)).await {
+            continue;
+        }
+        groups.entry(id.to_owned()).or_default().push(asset);
+    }
+
+    let ids = groups.keys().cloned().collect::<Vec<_>>();
+    let mut first_call = true;
+    for chunk in ids.chunks(BATCH_LIMIT) {
+        pace(&mut first_call).await;
+        let images = match client.market_images(chunk).await {
+            Ok(images) => images,
+            Err(error) => {
+                for asset in chunk.iter().flat_map(|id| &groups[id]) {
+                    report.failed(&asset.symbol, &error);
+                }
+                if stops_batch(&error) {
+                    report.notice = Some(error.to_string());
+                    break;
+                }
+                continue;
+            }
+        };
+        for id in chunk {
+            let assets = &groups[id];
+            let Some(url) = images.get(id) else {
+                logos::mark_cooldown(&logos::coingecko_cooldown_key(id)).await;
+                continue;
+            };
+            for asset in assets {
+                FetchAssetLogo {
+                    asset_id: asset.id,
+                    url: url.clone(),
+                    source: "coingecko".into(),
+                }
+                .dispatch()
+                .await?;
+                report.saved += 1;
+            }
+        }
+    }
+    Ok(report)
 }
 
 async fn batch(client: &CoinGeckoClient<Http>) -> laravel::Result<SyncReport> {

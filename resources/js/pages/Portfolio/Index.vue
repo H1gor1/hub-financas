@@ -3,6 +3,7 @@ import { useForm, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import HeroSummary from '@/components/HeroSummary.vue';
 import HoldingsList from '@/components/HoldingsList.vue';
+import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import type { Holding, Prices } from '@/lib/dashboard';
 import { formatBRL, formatPct, formatSigned } from '@/lib/format';
@@ -101,11 +102,13 @@ const allocation = computed(() => {
                 <h2 class="section-title">Minha carteira</h2>
                 <button
                     type="button"
-                    class="btn btn-control"
+                    class="btn btn-control min-h-11"
                     :disabled="refresh.processing || quote_budget.remaining === 0"
+                    :aria-busy="refresh.processing || undefined"
                     @click="refreshQuotes"
                 >
-                    Atualizar cotações B3
+                    <LoadingSpinner v-if="refresh.processing" />
+                    {{ refresh.processing ? 'Atualizando cotações…' : 'Atualizar cotações B3' }}
                 </button>
             </div>
             <HoldingsList :holdings="holdings" :prices="prices" />

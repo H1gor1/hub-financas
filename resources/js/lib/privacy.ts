@@ -17,3 +17,10 @@ export const MASKED_MONEY = `R$ ${MASKED_QUANTITY}`;
 export function money(formatted: string): string {
     return valuesHidden.value ? MASKED_MONEY : formatted;
 }
+
+/** Aplica a máscara respeitando moedas diferentes de BRL. */
+export function moneyForCurrency(formatted: string, currency = 'BRL'): string {
+    if (!valuesHidden.value) return formatted;
+    const code = currency.toUpperCase();
+    return code === 'BRL' ? MASKED_MONEY : `${code} ${MASKED_QUANTITY}`;
+}

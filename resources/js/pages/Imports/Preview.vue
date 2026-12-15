@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { Link, router } from '@inertiajs/vue3';
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 
+import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
-import { valuesHidden, MASKED_QUANTITY } from '@/lib/privacy';
 import { formatQuantity } from '@/lib/format';
 import { importKinds, rowActions } from '@/lib/labels';
+import { MASKED_QUANTITY, valuesHidden } from '@/lib/privacy';
+import { notify } from '@/lib/toast';
 
 interface Batch {
     id: number;
@@ -73,8 +75,21 @@ const tone: Record<string, string> = {
     duplicate: 'text-secondary',
 };
 
+const confirming = ref(false);
+
 function confirm() {
-    router.post(`/imports/${props.batch.id}/confirm`, {}, { preserveScroll: true });
+    confirming.value = true;
+    router.post(
+        `/imports/${props.batch.id}/confirm`,
+        {},
+        {
+            preserveScroll: true,
+            onSuccess: () => notify('Importação confirmada'),
+            onFinish: () => {
+                confirming.value = false;
+            },
+        },
+    );
 }
 </script>
 
@@ -172,6 +187,16 @@ function confirm() {
                 </table>
             </div>
         </template>
-        <button v-if="isPreview" type="button" class="btn btn-action" @click="confirm">Confirmar importação</button>
+        <button
+            v-if="isPreview"
+            type="button"
+            class="btn btn-action min-h-11"
+            :disabled="confirming"
+            :aria-busy="confirming || undefined"
+            @click="confirm"
+        >
+            <LoadingSpinner v-if="confirming" />
+            {{ confirming ? 'Confirmando…' : 'Confirmar importação' }}
+        </button>
     </AppLayout>
 </template>

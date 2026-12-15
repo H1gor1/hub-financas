@@ -11,7 +11,7 @@ mod transaction;
 mod user;
 
 pub use account::{Account, AccountKind};
-pub use asset::{Asset, AssetClass, PriceSource};
+pub use asset::{Asset, AssetClass, AssetItem, PriceSource};
 pub use import::{
     B3PositionSnapshot, ImportBatch, ImportKind, ImportRow, ImportStatus, ReviewStatus, RowAction, SnapshotSheet,
 };

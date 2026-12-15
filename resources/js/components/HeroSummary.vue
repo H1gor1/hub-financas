@@ -13,7 +13,7 @@ defineProps<{ label: string; value: string }>();
             </div>
             <HeroAmount :value="value" />
             <div class="hero-change"><slot /></div>
-            <div class="mt-[43px] flex flex-wrap items-center gap-3 max-[800px]:mt-7">
+            <div class="mt-[43px] flex flex-wrap items-center gap-3 max-[800px]:mt-7 max-[440px]:gap-2">
                 <slot name="actions" /><MoreMenu />
             </div>
         </section>

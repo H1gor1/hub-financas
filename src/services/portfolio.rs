@@ -2,10 +2,14 @@
 //!
 //! Por enquanto o preço vem só da Posição B3 importada; as cotações automáticas entram na fase 2.
 
+use std::collections::BTreeMap;
+
 use laravel::db;
 use laravel::numeric::Decimal;
 use laravel::time::civil::Date;
 use serde::Serialize;
+
+use crate::services::logos;
 
 /// Uma linha da carteira (posição consolidada no CPF).
 #[derive(Clone, Debug, Serialize)]
@@ -14,6 +18,7 @@ pub struct Holding {
     pub symbol: String,
     pub name: String,
     pub class: String,
+    pub logo_url: Option<String>,
     /// Contas onde o ativo está custodiado, separadas por vírgula.
     pub accounts: String,
     pub quantity: Decimal,
@@ -48,7 +53,7 @@ pub async fn holdings() -> laravel::Result<Vec<Holding>> {
              WHERE account_id IS NULL \
              ORDER BY asset_id, on_date DESC \
          )
-         SELECT a.id, a.symbol, a.name, a.class::text AS class,
+         SELECT a.id, a.symbol, a.name, a.class::text AS class, a.logo_path,
                 total.quantity, total.avg_price, total.total_cost,
                 COALESCE(quote.brl, snapshot.close_price) AS close_price,
                 COALESCE(quote.on_date, snapshot.snapshot_on) AS price_on,
@@ -90,11 +95,21 @@ pub async fn holdings() -> laravel::Result<Vec<Holding>> {
                 .map(|price| (quantity.clone() * price.clone()).round(2));
             let result = market_value.as_ref().map(|value| value.clone() - total_cost.clone());
 
+            let asset_id: i64 = row.try_get("id")?;
+            let class: String = row.try_get("class")?;
+            let logo_path: Option<String> = row.try_get("logo_path")?;
+            let logo_url = if matches!(class.as_str(), "fixed_income" | "cdi_box") {
+                None
+            } else {
+                logos::url_for(asset_id, logo_path.as_deref())
+            };
+
             Ok(Holding {
-                asset_id: row.try_get("id")?,
+                asset_id,
                 symbol: row.try_get("symbol")?,
                 name: row.try_get("name")?,
-                class: row.try_get("class")?,
+                class,
+                logo_url,
                 accounts: row.try_get("accounts")?,
                 result_pct: result.as_ref().and_then(|result| fraction(result, &total_cost)),
                 quantity: quantity.normalized(),
@@ -124,6 +139,42 @@ pub fn summarize(holdings: &[Holding]) -> Summary {
     summary.result = summary.market_value.clone() - summary.total_cost.clone();
     summary.result_pct = fraction(&summary.result, &summary.total_cost);
     summary
+}
+
+/// Última cotação conhecida em reais (e data) para cada ativo ativo, com a mesma precedência da Carteira.
+pub async fn latest_prices() -> laravel::Result<BTreeMap<i64, (Decimal, Date)>> {
+    let today = crate::services::quotes::local_date(laravel::now().timestamp())?;
+    let rows = db::query!(
+        "SELECT a.id,
+                COALESCE(quote.brl, snapshot.close_price) AS close_price,
+                COALESCE(quote.on_date, snapshot.snapshot_on) AS price_on
+         FROM assets a
+         LEFT JOIN LATERAL (
+             SELECT on_date, brl FROM market_prices_brl
+             WHERE asset_id = a.id AND on_date <= {today}
+             ORDER BY on_date DESC, source_priority, live DESC, quote_time DESC
+             LIMIT 1
+         ) quote ON true
+         LEFT JOIN LATERAL (
+             SELECT s.close_price, s.snapshot_on
+             FROM b3_position_snapshots s
+             WHERE quote.brl IS NULL AND upper(s.code) = upper(a.symbol) AND s.close_price IS NOT NULL
+             ORDER BY s.snapshot_on DESC, s.id DESC LIMIT 1
+         ) snapshot ON true
+         WHERE a.deleted_at IS NULL
+           AND COALESCE(quote.brl, snapshot.close_price) IS NOT NULL"
+    )
+    .select()
+    .await?;
+
+    let mut out = BTreeMap::new();
+    for row in rows {
+        let id: i64 = row.try_get("id")?;
+        let price: Decimal = row.try_get("close_price")?;
+        let on_date: Date = row.try_get("price_on")?;
+        out.insert(id, (price.normalized(), on_date));
+    }
+    Ok(out)
 }
 
 fn fraction(part: &Decimal, whole: &Decimal) -> Option<Decimal> {

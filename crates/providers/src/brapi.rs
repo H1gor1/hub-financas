@@ -25,6 +25,7 @@ pub struct BrapiQuote {
     pub market_price: Option<Decimal>,
     pub market_time: Option<Timestamp>,
     pub history: Vec<QuoteBar>,
+    pub logo_url: Option<String>,
 }
 
 pub struct Attempt {
@@ -80,6 +81,8 @@ struct RawQuote {
     regular_market_price: Option<Decimal>,
     regular_market_time: Option<Timestamp>,
     historical_data_price: Option<Vec<RawBar>>,
+    #[serde(default, alias = "logourl")]
+    logo_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -124,11 +127,17 @@ fn decode(response: &http::Response<Vec<u8>>, symbol: &str) -> Result<BrapiQuote
         return Err(ProviderError::Decode("cotação sem preço"));
     }
 
+    let logo_url = raw
+        .logo_url
+        .map(|url| url.trim().to_owned())
+        .filter(|url| !url.is_empty());
+
     Ok(BrapiQuote {
         currency: raw.currency.unwrap_or_else(|| "BRL".into()),
         market_price,
         market_time: raw.regular_market_time,
         history,
+        logo_url,
     })
 }
 

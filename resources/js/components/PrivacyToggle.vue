@@ -4,7 +4,7 @@ import { valuesHidden } from '@/lib/privacy';
 <template>
     <button
         type="button"
-        class="grid size-11 shrink-0 place-items-center rounded-full text-hero-text transition-opacity duration-[180ms] hover:opacity-75"
+        class="grid size-11 shrink-0 place-items-center rounded-full text-hero-text transition-[opacity,transform] duration-[160ms] hover:opacity-80 active:scale-[0.95] motion-reduce:transform-none"
         :aria-pressed="valuesHidden"
         :aria-label="valuesHidden ? 'Mostrar valores' : 'Ocultar valores'"
         :title="valuesHidden ? 'Mostrar valores' : 'Ocultar valores'"

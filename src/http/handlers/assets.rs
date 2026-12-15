@@ -3,13 +3,25 @@
 use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
+use laravel::numeric::Decimal;
 use laravel::prelude::*;
+use laravel::time::civil::Date;
 use laravel::validation::{Sometimes, ValidRequest};
+use serde::Serialize;
 
 use crate::actions::manual_edit;
 use crate::audit;
 use crate::http::actor::Actor;
-use crate::models::{Asset, AssetClass, Origin, PriceSource};
+use crate::models::{Asset, AssetClass, AssetItem, Origin, PriceSource};
+use crate::services::portfolio;
+
+#[derive(Serialize)]
+struct AssetRow {
+    #[serde(flatten)]
+    item: AssetItem,
+    last_price: Option<Decimal>,
+    price_on: Option<Date>,
+}
 
 #[laravel::input(fills = Asset)]
 #[validate(anyone)]
@@ -63,11 +75,24 @@ impl EditAsset {
 }
 
 pub async fn index() -> laravel::Result<Page> {
-    let assets = Asset::query()
+    let mut prices = portfolio::latest_prices().await?;
+    let assets: Vec<AssetRow> = Asset::query()
         .filter(Asset::deleted_at.is_null())
         .order_by(Asset::symbol)
         .get()
-        .await?;
+        .await?
+        .into_iter()
+        .map(|asset| {
+            let (last_price, price_on) = prices
+                .remove(&asset.id)
+                .map_or((None, None), |(price, on_date)| (Some(price), Some(on_date)));
+            AssetRow {
+                item: AssetItem::from(asset),
+                last_price,
+                price_on,
+            }
+        })
+        .collect();
 
     Ok(inertia::render("Assets/Index", props! { assets }))
 }
@@ -96,19 +121,39 @@ pub async fn update(mut asset: Asset, input: ValidRequest<EditAsset>) -> laravel
     if asset.deleted_at.is_some() {
         return Err(laravel::abort(404));
     }
+    let symbol_changed = matches!(&form.symbol, Sometimes::Present(next) if next != &asset.symbol);
+    let old_logo_path = symbol_changed.then(|| asset.logo_path.clone()).flatten();
     let locked_fields = manual_edit::lock(&asset.locked_fields, &form.sent_fields());
 
     db::transaction(async |tx| {
         audit::set_actor(tx, &actor, Origin::Manual).await?;
-        update!(asset {
-            manually_edited: true,
-            locked_fields,
-            ..form
-        })
-        .await?;
+        if symbol_changed {
+            update!(asset {
+                manually_edited: true,
+                locked_fields,
+                logo_path: None,
+                logo_source: None,
+                logo_fetched_at: None,
+                ..form
+            })
+            .await?;
+        } else {
+            update!(asset {
+                manually_edited: true,
+                locked_fields,
+                ..form
+            })
+            .await?;
+        }
         Ok(())
     })
     .await?;
+
+    if let Some(path) = old_logo_path
+        && let Ok(disk) = laravel::storage::disk(crate::services::logos::LOGO_DISK)
+    {
+        let _ = disk.delete(&path).await;
+    }
 
     Ok(Redirect::back())
 }

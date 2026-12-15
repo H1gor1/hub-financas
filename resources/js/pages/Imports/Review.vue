@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { router } from '@inertiajs/vue3';
-import { reactive } from 'vue';
+import { reactive, ref } from 'vue';
 
+import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
-import { valuesHidden } from '@/lib/privacy';
 import { investmentKinds, transactionKinds } from '@/lib/labels';
+import { valuesHidden } from '@/lib/privacy';
+import { notify } from '@/lib/toast';
 
 interface Row {
     id: number;
@@ -23,14 +25,23 @@ const choices = reactive(
     >,
 );
 
+const pendingRowId = ref<number | null>(null);
+
 function resolve(row: Row, ignore = false) {
     const choice = choices[row.id];
+    pendingRowId.value = row.id;
     router.post(
         `/import-rows/${row.id}/resolve`,
         ignore
             ? { kind: null, asset_id: null }
             : { kind: choice.kind, asset_id: choice.asset_id === '' ? null : Number(choice.asset_id) },
-        { preserveScroll: true },
+        {
+            preserveScroll: true,
+            onSuccess: () => notify(ignore ? 'Linha ignorada' : 'Lançamento criado', ignore ? 'info' : 'success'),
+            onFinish: () => {
+                pendingRowId.value = null;
+            },
+        },
     );
 }
 
@@ -67,13 +78,22 @@ const input = 'field';
                     </select>
                     <button
                         type="button"
-                        :disabled="choices[row.id].kind === ''"
-                        class="btn btn-action"
+                        :disabled="choices[row.id].kind === '' || pendingRowId === row.id"
+                        :aria-busy="pendingRowId === row.id || undefined"
+                        class="btn btn-action min-h-11"
                         @click="resolve(row)"
                     >
-                        Criar lançamento
+                        <LoadingSpinner v-if="pendingRowId === row.id" />
+                        {{ pendingRowId === row.id ? 'Salvando…' : 'Criar lançamento' }}
                     </button>
-                    <button type="button" class="btn btn-control" @click="resolve(row, true)">Ignorar</button>
+                    <button
+                        type="button"
+                        :disabled="pendingRowId === row.id"
+                        class="btn btn-control min-h-11"
+                        @click="resolve(row, true)"
+                    >
+                        Ignorar
+                    </button>
                 </div>
             </li>
         </ul>

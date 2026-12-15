@@ -29,6 +29,26 @@ export const assetClasses: Record<string, string> = {
     other: 'Outros',
 };
 
+export const assetClassGroups: Record<string, string> = {
+    stock: 'Ações',
+    fii: 'FIIs',
+    etf: 'ETFs',
+    bdr: 'BDRs',
+    fixed_income: 'Renda fixa',
+    cdi_box: 'Caixinha CDI',
+    crypto: 'Cripto',
+    currency: 'Moedas',
+    other: 'Outros',
+};
+
+export const balanceOperations = {
+    deposit: 'Entrada',
+    withdraw: 'Saída',
+    set_balance: 'Ajustar saldo',
+} as const;
+
+export type BalanceOperation = keyof typeof balanceOperations;
+
 export const priceSources: Record<string, string> = {
     brapi: 'brapi',
     coingecko: 'CoinGecko',
