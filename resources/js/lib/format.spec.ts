@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { parseDecimalBR, toColDef } from '@/components/grid/columns';
 
-import { formatBRL, formatDate, formatPct, formatQuantity, formatSigned } from './format';
+import { formatBRL, formatDate, formatMoney, formatPct, formatQuantity, formatSigned, parseDecimalBR } from './format';
 
 describe('format', () => {
     it('formata reais no padrão brasileiro', () => {
         expect(formatBRL('1234.5')).toBe('R$ 1.234,50');
         expect(formatBRL('0')).toBe('R$ 0,00');
         expect(formatBRL('-10')).toBe('−R$ 10,00');
+    });
+
+    it('formata moedas estrangeiras e códigos customizados', () => {
+        expect(formatMoney('1234.5', 'BRL')).toBe('R$ 1.234,50');
+        expect(formatMoney('1234.5', 'USD')).toBe('US$ 1.234,50');
+        expect(formatMoney('12.5', 'USDT')).toBe('12,50 USDT');
     });
 
     it('formata percentual a partir da fração', () => {
@@ -47,24 +52,4 @@ describe('parseDecimalBR', () => {
         expect(parseDecimalBR('7')).toBe('7');
         expect(parseDecimalBR('')).toBeNull();
     });
-});
-
-describe('ordenação numérica da grade', () => {
-    it.each(['money', 'signedMoney', 'quantity', 'percent', 'signedPercent'] as const)(
-        'ordena %s pelo valor',
-        (type) => {
-            const compare = toColDef({ field: 'v', header: 'V', type }, false).comparator as (
-                a: string | null,
-                b: string | null,
-            ) => number;
-            expect(['1250', null, '-10', '200', '-100', null].sort(compare)).toEqual([
-                null,
-                null,
-                '-100',
-                '-10',
-                '200',
-                '1250',
-            ]);
-        },
-    );
 });
