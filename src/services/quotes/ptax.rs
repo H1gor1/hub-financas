@@ -1,5 +1,7 @@
 use laravel::db::{self, values};
+use laravel::numeric::Decimal;
 use laravel::prelude::*;
+use laravel::time::civil::Date;
 use providers::ptax::{BASE_URL, PtaxClient};
 
 use super::{Http, SyncReport, decimal, local_date, tracked};
@@ -62,4 +64,20 @@ pub async fn sync() -> laravel::Result<()> {
         })
     })
     .await
+}
+
+/// PTAX de venda da data indicada ou do último dia com boletim.
+pub async fn usd_brl_on(on_date: Date) -> laravel::Result<Option<Decimal>> {
+    Ok(FxRate::query()
+        .filter(
+            FxRate::base.eq("USD")
+                & FxRate::quote.eq("BRL")
+                & FxRate::source.eq("ptax")
+                & FxRate::on_date.le(on_date)
+                & FxRate::rate.gt(Decimal::default()),
+        )
+        .order_by(FxRate::on_date.desc())
+        .first()
+        .await?
+        .map(|rate| rate.rate))
 }

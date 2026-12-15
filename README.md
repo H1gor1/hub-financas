@@ -93,6 +93,23 @@ printf 'PATRIMONIO_PROXY_SECRET=%s\n' "$proxy_secret" |
 unset proxy_secret
 ```
 
+#### Credenciais da OKX API v5 (somente leitura)
+
+Crie uma API Key v5 na OKX marcando **exclusivamente** a permissão `Read` (desmarque `Trade` e `Withdraw`) e restrinja a chave por **IP Whitelist** ao IPv4 público fixo da VM Oracle. Antes de consultar saldos ou histórico, o app verifica `GET /api/v5/account/config` e **recusa** qualquer chave cujo `perm` não seja estritamente `read_only`.
+
+Grave os três segredos no Podman em uma sessão sem histórico (`set +x`). Se ainda não quiser ativar a sincronização da OKX, crie os três segredos vazios (`printf '' | podman secret create ...`): o job `sync_okx` registra `"não configurado"` em `job_runs` e segue sem erro.
+
+```sh
+set +x
+read -r -s -p "OKX_API_KEY: " okx_api_key; echo
+read -r -s -p "OKX_SECRET_KEY: " okx_secret_key; echo
+read -r -s -p "OKX_PASSPHRASE: " okx_passphrase; echo
+printf '%s' "$okx_api_key" | podman secret create patrimonio-okx-api-key -
+printf '%s' "$okx_secret_key" | podman secret create patrimonio-okx-secret-key -
+printf '%s' "$okx_passphrase" | podman secret create patrimonio-okx-passphrase -
+unset okx_api_key okx_secret_key okx_passphrase
+```
+
 Crie `~/.config/patrimonio/.env` com os valores abaixo. Em `APP_KEY`, informe `base64:` seguido do resultado de `openssl rand -base64 32`. Em `AUTH_ALLOWED_USER`, informe o login exato do Authelia. Ajuste domínio e nome de usuário nos serviços correspondentes se usar valores diferentes.
 
 ```dotenv

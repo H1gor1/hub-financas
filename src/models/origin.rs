@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub enum Origin {
     ImportB3,
     ImportCotahist,
+    ImportOkx,
     Manual,
     Api,
     System,
@@ -17,6 +18,7 @@ impl Origin {
         match self {
             Origin::ImportB3 => "import_b3",
             Origin::ImportCotahist => "import_cotahist",
+            Origin::ImportOkx => "import_okx",
             Origin::Manual => "manual",
             Origin::Api => "api",
             Origin::System => "system",

@@ -5,6 +5,7 @@ pub mod imports;
 pub mod institutions;
 pub mod meal_card_entries;
 pub mod meal_cards;
+pub mod okx;
 pub mod overview;
 pub mod portfolio;
 pub mod portfolio_exports;

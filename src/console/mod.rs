@@ -1,6 +1,6 @@
 use laravel::schedule::{self, Schedule};
 
-use crate::jobs::{SyncBrapiQuotes, SyncCoinGeckoQuotes, SyncPtaxRates};
+use crate::jobs::{SyncBrapiQuotes, SyncCoinGeckoQuotes, SyncOkx, SyncPtaxRates};
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
@@ -19,5 +19,11 @@ fn schedule(schedule: &mut Schedule) {
         .job(SyncPtaxRates)
         .cron("45 15,16 * * 1-5")
         .when(async || Ok(laravel::now().in_tz("America/Sao_Paulo")?.hour() == 13))
+        .on_one_runner();
+    // 08:40 America/Sao_Paulo = 11:40 UTC (Brasil sem horário de verão).
+    schedule
+        .job(SyncOkx::default())
+        .daily_at("11:40")
+        .without_overlapping()
         .on_one_runner();
 }

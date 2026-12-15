@@ -3,6 +3,7 @@ use app::models::{
     ApiQuota, Asset, AssetClass, B3PositionSnapshot, FxRate, ImportBatch, ImportKind, IntradayQuote, JobRun, JobStatus,
     MarketSource, PositionDaily, Price, PriceSource, SnapshotSheet,
 };
+use app::services::okx::fx::{DatabasePtaxProvider, PtaxProvider};
 use app::services::portfolio;
 use app::testing::{self, via_proxy};
 use laravel::http::client;
@@ -346,6 +347,34 @@ async fn ptax_unavailable_keeps_last_published_rate(app: Application) {
     let holdings = portfolio::holdings().await.unwrap();
     assert_eq!(holdings[0].last_price, Some(amount("5.1")));
     assert_eq!(holdings[0].price_on, Some(date(2026, 12, 11)));
+}
+
+#[laravel::test]
+async fn okx_uses_only_the_ptax_published_on_or_before_the_trade_date(_app: Application) {
+    let usd = asset("USD", AssetClass::Currency, PriceSource::Manual, 1).await;
+    daily_price(usd.id, MarketSource::Manual, 12, "99", "BRL").await;
+
+    let provider = DatabasePtaxProvider;
+    let trade_date = date(2026, 12, 12);
+    assert_eq!(provider.usd_brl_on(trade_date).await.unwrap(), None);
+
+    for (day, value) in [(11, "5.12345"), (14, "5.67890")] {
+        create!(FxRate {
+            base: "USD",
+            quote: "BRL",
+            source: "ptax",
+            on_date: date(2026, 12, day),
+            rate: amount(value),
+            fetched_at: stamp(NOW),
+        })
+        .await
+        .unwrap();
+    }
+
+    assert_eq!(
+        provider.usd_brl_on(trade_date).await.unwrap(),
+        Some("5.12345".parse::<rust_decimal::Decimal>().unwrap())
+    );
 }
 
 #[laravel::test]
