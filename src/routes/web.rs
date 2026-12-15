@@ -2,7 +2,7 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     account_balances, accounts, asset_logos, assets, imports, institutions, meal_card_entries, meal_cards, okx,
-    overview, portfolio, portfolio_exports, quotes, transactions,
+    overview, portfolio, portfolio_exports, portfolio_status, quotes, transactions,
 };
 
 pub fn routes(route: &mut Router) {
@@ -36,6 +36,7 @@ pub fn routes(route: &mut Router) {
     route.delete("/transactions/{transaction}", transactions::destroy);
 
     route.get("/portfolio", portfolio::index);
+    route.get("/portfolio/status", portfolio_status::show);
     route.post("/quotes/refresh", quotes::store);
     route.get("/portfolio/export.csv", portfolio_exports::csv);
     route.get("/portfolio/export.xlsx", portfolio_exports::xlsx);
