@@ -14,9 +14,6 @@ EnvironmentFile=%h/.config/patrimonio/.env
 Environment=DB_MAX_CONNECTIONS=2
 Secret=patrimonio-database-url,type=env,target=DATABASE_URL
 Secret=patrimonio-auth-proxy,type=env,target=AUTH_PROXY_SECRET
-Secret=patrimonio-okx-api-key,type=env,target=OKX_API_KEY
-Secret=patrimonio-okx-secret-key,type=env,target=OKX_SECRET_KEY
-Secret=patrimonio-okx-passphrase,type=env,target=OKX_PASSPHRASE
 Exec=schedule:work
 HealthCmd=none
 StopTimeout=30
