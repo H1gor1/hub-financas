@@ -84,7 +84,7 @@ function confirm() {
         {},
         {
             preserveScroll: true,
-            onSuccess: () => notify('Importação confirmada'),
+            onSuccess: () => notify(`Importação confirmada · ${props.rows.length} linhas conferidas`),
             onFinish: () => {
                 confirming.value = false;
             },
@@ -125,6 +125,7 @@ function confirm() {
                 <li
                     v-for="d in divergences"
                     :key="d.code"
+                    :class="{ 'border-l-4 border-negative pl-3': !d.matches }"
                     class="row flex flex-wrap min-h-[56px] items-center gap-4 py-2"
                 >
                     <span class="w-24 font-medium">{{ d.code }}</span>
@@ -196,7 +197,9 @@ function confirm() {
             @click="confirm"
         >
             <LoadingSpinner v-if="confirming" />
-            {{ confirming ? 'Confirmando…' : 'Confirmar importação' }}
+            <span aria-live="polite">{{
+                confirming ? `Confirmando ${rows.length} linhas…` : 'Confirmar importação'
+            }}</span>
         </button>
     </AppLayout>
 </template>

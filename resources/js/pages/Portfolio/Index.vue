@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import RollingValue from '@/components/RollingValue.vue';
-import { useForm, usePage } from '@inertiajs/vue3';
+import { useForm } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import HeroSummary from '@/components/HeroSummary.vue';
 import HoldingsList from '@/components/HoldingsList.vue';
@@ -10,6 +10,7 @@ import type { Holding, Prices } from '@/lib/dashboard';
 import { formatBRL, formatPct, formatSigned } from '@/lib/format';
 import { assetClasses } from '@/lib/labels';
 import { money, valuesHidden } from '@/lib/privacy';
+import { usePortfolioSync, type SyncStatus } from '@/lib/portfolio-sync';
 interface Summary {
     total_cost: string;
     market_value: string;
@@ -21,20 +22,16 @@ const props = defineProps<{
     holdings: Holding[];
     summary: Summary;
     prices: Prices;
+    sync_status: SyncStatus;
     quote_budget: { remaining: number; reserve: number };
 }>();
 const refresh = useForm({ use_reserve: false });
-const page = usePage();
-const refreshMessage = computed(() => {
-    const message = page.flash.quotes_refresh;
-    return typeof message === 'string' ? message : '';
-});
-
+const { status, running, syncing, queued, message, requested } = usePortfolioSync(props.sync_status);
 function refreshQuotes() {
     const useReserve = props.quote_budget.remaining <= props.quote_budget.reserve;
     if (useReserve && !window.confirm('Usar a reserva de cota da brapi para atualizar agora?')) return;
     refresh.use_reserve = useReserve;
-    refresh.post('/quotes/refresh', { preserveScroll: true });
+    refresh.post('/quotes/refresh', { preserveScroll: true, onSuccess: requested });
 }
 const result = computed(() => Number(props.summary.result));
 const allocation = computed(() => {
@@ -104,20 +101,36 @@ const allocation = computed(() => {
                 <button
                     type="button"
                     class="btn btn-control min-h-11"
-                    :disabled="refresh.processing || quote_budget.remaining === 0"
-                    :aria-busy="refresh.processing || undefined"
+                    :disabled="refresh.processing || running || quote_budget.remaining === 0"
+                    :aria-busy="refresh.processing || running || undefined"
+                    aria-live="polite"
                     @click="refreshQuotes"
                 >
-                    <LoadingSpinner v-if="refresh.processing" />
-                    {{ refresh.processing ? 'Atualizando cotações…' : 'Atualizar cotações B3' }}
+                    <span v-if="refresh.processing || running" class="anticipate"><LoadingSpinner /></span>
+                    {{
+                        refresh.processing
+                            ? 'Solicitando atualização…'
+                            : queued
+                              ? 'Na fila…'
+                              : running
+                                ? 'Buscando cotações…'
+                                : 'Atualizar cotações B3'
+                    }}
                 </button>
+            </div>
+            <div role="status" class="text-sm mb-3">
+                <p v-if="message">{{ message }}</p>
+                <p v-if="syncing">Sincronizando movimentações da OKX…</p>
+                <p v-else-if="status.okx?.pending" class="font-semibold text-negative">
+                    OKX · {{ status.okx.pending }} conversões aguardando PTAX
+                </p>
             </div>
             <HoldingsList :holdings="holdings" :prices="prices" />
             <p class="mt-5 text-sm text-secondary">
                 Cota brapi restante: {{ quote_budget.remaining }}. Selecione um ativo para ver a data e os detalhes do
                 último preço.
             </p>
-            <p v-if="refreshMessage" class="mt-2 text-sm text-secondary" role="status">{{ refreshMessage }}</p>
+
             <p v-if="refresh.errors.use_reserve" class="mt-2 text-sm text-negative" role="alert">
                 {{ refresh.errors.use_reserve }}
             </p>
