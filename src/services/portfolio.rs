@@ -7,6 +7,8 @@ use laravel::numeric::Decimal;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
+use crate::services::logos;
+
 /// Uma linha da carteira (posição consolidada no CPF).
 #[derive(Clone, Debug, Serialize)]
 pub struct Holding {
@@ -14,6 +16,7 @@ pub struct Holding {
     pub symbol: String,
     pub name: String,
     pub class: String,
+    pub logo_url: Option<String>,
     /// Contas onde o ativo está custodiado, separadas por vírgula.
     pub accounts: String,
     pub quantity: Decimal,
@@ -48,7 +51,7 @@ pub async fn holdings() -> laravel::Result<Vec<Holding>> {
              WHERE account_id IS NULL \
              ORDER BY asset_id, on_date DESC \
          )
-         SELECT a.id, a.symbol, a.name, a.class::text AS class,
+         SELECT a.id, a.symbol, a.name, a.class::text AS class, a.logo_path,
                 total.quantity, total.avg_price, total.total_cost,
                 COALESCE(quote.brl, snapshot.close_price) AS close_price,
                 COALESCE(quote.on_date, snapshot.snapshot_on) AS price_on,
@@ -90,11 +93,21 @@ pub async fn holdings() -> laravel::Result<Vec<Holding>> {
                 .map(|price| (quantity.clone() * price.clone()).round(2));
             let result = market_value.as_ref().map(|value| value.clone() - total_cost.clone());
 
+            let asset_id: i64 = row.try_get("id")?;
+            let class: String = row.try_get("class")?;
+            let logo_path: Option<String> = row.try_get("logo_path")?;
+            let logo_url = if matches!(class.as_str(), "fixed_income" | "cdi_box") {
+                None
+            } else {
+                logos::url_for(asset_id, logo_path.as_deref())
+            };
+
             Ok(Holding {
-                asset_id: row.try_get("id")?,
+                asset_id,
                 symbol: row.try_get("symbol")?,
                 name: row.try_get("name")?,
-                class: row.try_get("class")?,
+                class,
+                logo_url,
                 accounts: row.try_get("accounts")?,
                 result_pct: result.as_ref().and_then(|result| fraction(result, &total_cost)),
                 quantity: quantity.normalized(),

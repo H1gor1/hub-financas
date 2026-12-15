@@ -5,7 +5,7 @@ import { change, type Holding, type Prices } from '@/lib/dashboard';
 import { formatBRL, formatDate, formatQuantity, formatSigned } from '@/lib/format';
 import { assetClasses } from '@/lib/labels';
 import { MASKED_QUANTITY, money, valuesHidden } from '@/lib/privacy';
-import Initials from './Initials.vue';
+import AssetAvatar from './AssetAvatar.vue';
 import PanelDialog from './PanelDialog.vue';
 
 defineProps<{ holdings: Holding[]; prices: Prices }>();
@@ -29,7 +29,12 @@ function variation(prices: string[]) {
     </div>
     <div v-else>
         <button v-for="item in holdings" :key="item.asset_id" type="button" class="row record" @click="selected = item">
-            <Initials :name="item.symbol" />
+            <AssetAvatar
+                :name="item.symbol"
+                :logo-url="item.logo_url"
+                :asset-class="item.class"
+                :alt="item.name ? `Logo de ${item.symbol} (${item.name})` : undefined"
+            />
             <span class="record-name"><strong>{{ item.symbol }}</strong><small>{{ item.name }}</small></span>
             <svg
                 v-if="!valuesHidden && prices[item.asset_id]?.length >= 2"

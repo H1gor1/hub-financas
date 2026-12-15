@@ -44,6 +44,7 @@ export interface Asset {
     is_financial: boolean;
     price_source: string;
     ledger_error: string | null;
+    logo_url?: string | null;
 }
 
 export interface AssetGroup {

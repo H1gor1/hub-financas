@@ -47,6 +47,10 @@ pub struct Asset {
     pub price_source: PriceSource,
     pub tax_category: Option<String>,
     pub ledger_error: Option<String>,
+    #[serde(skip)]
+    pub logo_path: Option<String>,
+    pub logo_source: Option<String>,
+    pub logo_fetched_at: Option<Timestamp>,
     #[default]
     pub origin: Origin,
     #[default]
@@ -56,4 +60,21 @@ pub struct Asset {
     pub deleted_at: Option<Timestamp>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
+}
+
+/// Ativo serializado para telas Inertia com a URL local da logo (nunca o caminho interno em disco).
+#[derive(Clone, Debug, Serialize)]
+pub struct AssetItem {
+    #[serde(flatten)]
+    pub asset: Asset,
+    pub logo_url: Option<String>,
+}
+
+impl From<Asset> for AssetItem {
+    fn from(asset: Asset) -> Self {
+        let logo_url = crate::services::logos::supports_logo(asset.class)
+            .then(|| crate::services::logos::url_for(asset.id, asset.logo_path.as_deref()))
+            .flatten();
+        Self { asset, logo_url }
+    }
 }

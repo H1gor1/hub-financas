@@ -5,6 +5,7 @@ export interface Holding {
     symbol: string;
     name: string;
     class: string;
+    logo_url: string | null;
     accounts: string;
     quantity: string;
     avg_price: string;
@@ -15,9 +16,16 @@ export interface Holding {
     result: string | null;
     result_pct: string | null;
 }
+export interface AssetOption {
+    id: number;
+    symbol: string;
+    name?: string;
+    class?: string;
+    logo_url?: string | null;
+}
 export interface Options {
     accounts: { id: number; name: string }[];
-    assets: { id: number; symbol: string }[];
+    assets: AssetOption[];
     today: string;
 }
 export interface Entry {

@@ -4,7 +4,7 @@ import { computed, ref } from 'vue';
 import { amount, relativeDate, transactionLabels, type Entry, type Options } from '@/lib/dashboard';
 import { formatDate, formatSigned, formatQuantity, formatBRL } from '@/lib/format';
 import { MASKED_QUANTITY, money, valuesHidden } from '@/lib/privacy';
-import Initials from './Initials.vue';
+import AssetAvatar from './AssetAvatar.vue';
 import LoadingSpinner from './LoadingSpinner.vue';
 import PanelDialog from './PanelDialog.vue';
 import TransactionForm from './TransactionForm.vue';
@@ -15,11 +15,12 @@ const filter = ref('Todas');
 const search = ref('');
 const entries = computed(() => {
     const accounts = new Map(props.accounts.map((a) => [a.id, a.name]));
-    const assets = new Map(props.assets.map((a) => [a.id, a.symbol]));
+    const assets = new Map(props.assets.map((a) => [a.id, a]));
     return props.transactions.map((entry) => {
-        const symbol = assets.get(entry.asset_id ?? 0);
+        const asset = entry.asset_id != null ? assets.get(entry.asset_id) : undefined;
+        const symbol = asset?.symbol;
         const account = accounts.get(entry.account_id) ?? 'Conta excluída';
-        return { entry, account, symbol, ...transactionLabels(entry, account, symbol), value: amount(entry) };
+        return { entry, account, asset, symbol, ...transactionLabels(entry, account, symbol), value: amount(entry) };
     });
 });
 type Row = (typeof entries.value)[number];
@@ -91,7 +92,12 @@ function remove(row: Row) {
                 removing = false;
             "
         >
-            <Initials :name="row.symbol || row.title" />
+            <AssetAvatar
+                :name="row.symbol || row.title"
+                :logo-url="row.asset?.logo_url"
+                :asset-class="row.asset?.class"
+                :alt="row.symbol ? `Logo de ${row.symbol}` : undefined"
+            />
             <span class="record-name"><strong>{{ row.title }}</strong><small>{{ row.subtitle }}</small></span>
             <span class="record-value"
                 ><strong :class="Number(row.value) > 0 ? 'text-positive' : ''">{{ display(row) }}</strong

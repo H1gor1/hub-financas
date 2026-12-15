@@ -4,6 +4,7 @@ pub mod balances;
 pub mod export;
 pub mod import;
 pub mod ledger;
+pub mod logos;
 pub mod meal_cards;
 pub mod okx;
 pub mod overview;

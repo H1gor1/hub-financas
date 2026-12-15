@@ -2,8 +2,8 @@
 import { Link } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
+import AssetAvatar from '@/components/AssetAvatar.vue';
 import AssetForm from '@/components/assets/AssetForm.vue';
-import Initials from '@/components/Initials.vue';
 import MoreMenu from '@/components/MoreMenu.vue';
 import PanelDialog from '@/components/PanelDialog.vue';
 import PrivacyToggle from '@/components/PrivacyToggle.vue';
@@ -146,7 +146,12 @@ function classAndCurrency(asset: Asset): string {
                                 aria-haspopup="dialog"
                                 @click="openEdit(asset)"
                             >
-                                <Initials :name="asset.symbol" />
+                                <AssetAvatar
+                                    :name="asset.symbol"
+                                    :logo-url="asset.logo_url"
+                                    :asset-class="asset.class"
+                                    :alt="asset.name ? `Logo de ${asset.symbol} (${asset.name})` : undefined"
+                                />
                                 <span class="record-name">
                                     <strong>{{ asset.symbol }}</strong>
                                     <small>
