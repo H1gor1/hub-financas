@@ -189,6 +189,8 @@ Docs embutidas: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path
 | A PTAX de venda USD/BRL vem do boletim diário em Olinda e é guardada em `fx_rates`. Agenda às 13:45 de São Paulo em dias úteis. | A Carteira converte com o último boletim disponível na data do preço ou antes dela. Uma posição em USD usa a PTAX diretamente; fins de semana reaproveitam o boletim mais recente. |
 | Na mesma data, a Carteira ordena manual, COTAHIST, brapi e CoinGecko. Em empate de fonte prefere a intradiária. A posição B3 importada continua como fallback. | Preserva a precedência manual e o funcionamento da fase anterior durante indisponibilidade ou ausência de dados externos. |
 
+A Carteira e o histórico da Visão geral usam a mesma seleção de cotações em BRL. O gráfico preserva os snapshots B3 anteriores ao primeiro preço de mercado e usa a mesma precedência por fonte para cada data.
+
 Fontes: [brapi v1](https://brapi.dev/docs/acoes) · [Cota brapi](https://brapi.dev/faq/quais-as-limitacoes) · [CoinGecko Demo](https://docs.coingecko.com/demo/reference/simple-price) · [Histórico CoinGecko](https://docs.coingecko.com/demo/reference/coins-id-market-chart) · [PTAX do Banco Central](https://dadosabertos.bcb.gov.br/pt_BR/dataset/dolar-americano-usd-todos-os-boletins-diarios).
 
 ## Fase 2 — Cartão alimentação

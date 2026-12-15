@@ -4,7 +4,7 @@ use app::models::{
     MarketSource, PositionDaily, Price, PriceSource, SnapshotSheet,
 };
 use app::services::okx::fx::{DatabasePtaxProvider, PtaxProvider};
-use app::services::portfolio;
+use app::services::{overview, portfolio};
 use app::testing::{self, via_proxy};
 use laravel::http::client;
 use laravel::model::create;
@@ -424,6 +424,10 @@ async fn portfolio_keeps_snapshot_and_orders_prices_by_day_then_source(app: Appl
     let holdings = portfolio::holdings().await.unwrap();
     assert_eq!(holdings[0].last_price, Some(amount("30")));
     assert_eq!(holdings[0].price_source.as_deref(), Some("manual"));
+    let prices = overview::sparklines().await.unwrap();
+    assert_eq!(prices[&held.id], [amount("15"), amount("18"), amount("30")]);
+    let history = serde_json::to_value(overview::history().await.unwrap().points).unwrap();
+    assert_eq!(history.as_array().unwrap().last().unwrap()["value"], json!("30"));
 }
 
 async fn daily_price(asset_id: i64, source: MarketSource, day: i8, close: &str, currency: &str) {

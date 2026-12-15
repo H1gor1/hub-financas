@@ -62,34 +62,9 @@ pub async fn holdings() -> laravel::Result<Vec<Holding>> {
          FROM latest total \
          JOIN assets a ON a.id = total.asset_id \
          LEFT JOIN LATERAL (
-             SELECT candidate.on_date, candidate.source,
-                    candidate.amount * CASE WHEN candidate.currency = 'USD' THEN fx.rate ELSE 1 END AS brl
-             FROM (
-                 SELECT p.on_date, p.source::text AS source, p.close AS amount, p.currency,
-                        p.fetched_at AS quote_time, 0 AS live
-                 FROM prices p WHERE p.asset_id = a.id
-                 UNION ALL
-                 SELECT ((COALESCE(i.market_time, i.fetched_at) AT TIME ZONE 'UTC')
-                         AT TIME ZONE 'America/Sao_Paulo')::date,
-                        i.source::text, i.price, i.currency, COALESCE(i.market_time, i.fetched_at), 1
-                 FROM intraday_quotes i WHERE i.asset_id = a.id
-                 UNION ALL
-                 SELECT f.on_date, 'ptax', f.rate, 'BRL', f.fetched_at, 0
-                 FROM fx_rates f WHERE a.class = 'currency' AND upper(a.symbol) = 'USD'
-                   AND f.base = 'USD' AND f.quote = 'BRL'
-             ) candidate
-             LEFT JOIN LATERAL (
-                 SELECT rate FROM fx_rates f
-                 WHERE candidate.currency = 'USD' AND f.base = 'USD' AND f.quote = 'BRL'
-                   AND f.on_date <= candidate.on_date AND f.rate > 0
-                 ORDER BY f.on_date DESC LIMIT 1
-             ) fx ON true
-             WHERE candidate.on_date <= {today} AND candidate.amount > 0
-               AND (candidate.currency = 'BRL' OR fx.rate IS NOT NULL)
-             ORDER BY candidate.on_date DESC,
-                      CASE candidate.source WHEN 'manual' THEN 0 WHEN 'cotahist' THEN 1
-                           WHEN 'brapi' THEN 2 WHEN 'coingecko' THEN 3 ELSE 4 END,
-                      candidate.live DESC, candidate.quote_time DESC
+             SELECT on_date, source, brl FROM market_prices_brl
+             WHERE asset_id = a.id AND on_date <= {today}
+             ORDER BY on_date DESC, source_priority, live DESC, quote_time DESC
              LIMIT 1
          ) quote ON true
          LEFT JOIN LATERAL (

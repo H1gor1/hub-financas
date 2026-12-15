@@ -46,7 +46,7 @@ pub async fn history() -> laravel::Result<History> {
         ));
     }
 
-    for (date, id, price) in snapshot_prices().await? {
+    for (date, id, price) in daily_prices().await? {
         days.entry(date).or_default().prices.push((id, price));
     }
 
@@ -66,30 +66,40 @@ pub async fn history() -> laravel::Result<History> {
     Ok(accumulate(days))
 }
 
-async fn snapshot_prices() -> laravel::Result<Vec<(Date, i64, Decimal)>> {
+async fn daily_prices() -> laravel::Result<Vec<(Date, i64, Decimal)>> {
+    let today = super::quotes::local_date(laravel::now().timestamp())?;
     let prices = db::query!(
-        "SELECT DISTINCT ON (a.id, s.snapshot_on) a.id, s.snapshot_on, s.close_price
-         FROM b3_position_snapshots s JOIN assets a ON upper(a.symbol) = upper(s.code)
-         WHERE s.close_price IS NOT NULL AND a.deleted_at IS NULL
-         ORDER BY a.id, s.snapshot_on, s.id DESC"
+        "WITH daily AS (
+             SELECT DISTINCT ON (p.asset_id, p.on_date) p.asset_id, p.on_date, p.brl
+             FROM market_prices_brl p JOIN assets a ON a.id = p.asset_id
+             WHERE a.deleted_at IS NULL AND p.on_date <= {today}
+             ORDER BY p.asset_id, p.on_date, p.source_priority, p.live DESC, p.quote_time DESC
+         ), first_market AS (
+             SELECT asset_id, min(on_date) AS on_date FROM daily GROUP BY asset_id
+         ), snapshots AS (
+             SELECT DISTINCT ON (a.id, s.snapshot_on) a.id AS asset_id, s.snapshot_on AS on_date, s.close_price AS brl
+             FROM b3_position_snapshots s JOIN assets a ON upper(a.symbol) = upper(s.code)
+             LEFT JOIN first_market f ON f.asset_id = a.id
+             WHERE s.close_price IS NOT NULL AND a.deleted_at IS NULL
+               AND (f.on_date IS NULL OR s.snapshot_on < f.on_date)
+             ORDER BY a.id, s.snapshot_on, s.id DESC
+         )
+         SELECT asset_id, on_date, brl FROM daily
+         UNION ALL
+         SELECT asset_id, on_date, brl FROM snapshots
+         ORDER BY asset_id, on_date"
     )
     .select()
     .await?;
     prices
         .into_iter()
-        .map(|row| {
-            Ok((
-                row.try_get("snapshot_on")?,
-                row.try_get("id")?,
-                row.try_get("close_price")?,
-            ))
-        })
+        .map(|row| Ok((row.try_get("on_date")?, row.try_get("asset_id")?, row.try_get("brl")?)))
         .collect()
 }
 
 pub async fn sparklines() -> laravel::Result<BTreeMap<i64, Vec<Decimal>>> {
     let mut prices = BTreeMap::<i64, Vec<Decimal>>::new();
-    for (_, id, price) in snapshot_prices().await? {
+    for (_, id, price) in daily_prices().await? {
         prices.entry(id).or_default().push(price.normalized());
     }
     Ok(prices)
