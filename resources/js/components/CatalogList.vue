@@ -45,6 +45,10 @@ function submit(item: Item) {
             .filter((c) => c.editable !== false && original[c.field] !== draft.value[c.field])
             .map((c) => [c.field, draft.value[c.field]]),
     );
+    if (!Object.keys(changes).length) {
+        editing.value = undefined;
+        return;
+    }
     router.patch(`/${props.resource}/${item.id}`, changes, {
         preserveScroll: true,
         onSuccess: () => {
@@ -79,7 +83,7 @@ function subtitle(item: Item) {
                 ><small>{{ row.symbol ? row.name : subtitle(row) }}</small></span
             >
             <span v-if="resource === 'accounts'" class="record-value"
-                ><strong>{{ money(formatBRL(row.balance ?? '0')) }}</strong></span
+                ><strong>{{ row.balance == null ? '—' : money(formatBRL(row.balance)) }}</strong></span
             >
             <span aria-hidden="true">›</span>
         </button>

@@ -29,6 +29,7 @@ pub struct CardDetails {
 pub async fn index() -> laravel::Result<Response> {
     let first = MealCard::query()
         .order_by(MealCard::active.desc())
+        .order_by(MealCard::name)
         .order_by(MealCard::id)
         .first()
         .await?;

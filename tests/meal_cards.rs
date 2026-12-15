@@ -39,6 +39,27 @@ async fn creates_lists_and_edits_cards(app: Application) {
 }
 
 #[laravel::test]
+async fn redirects_to_first_active_card_in_tab_order(app: Application) {
+    create_card(&app, 15).await;
+    let mut data = card_details(20);
+    data["name"] = json!("Alimentação");
+    via_proxy(app.post("/meal-cards")).json(data).await.assert_redirect();
+    let first = MealCard::query()
+        .filter(MealCard::name.eq("Alimentação"))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    let path = format!("/meal-cards/{}", first.id);
+    via_proxy(app.get("/meal-cards")).await.assert_redirect_to(&path);
+    via_proxy(app.get(path))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("cards.0.id", first.id);
+}
+
+#[laravel::test]
 async fn records_recharge_expense_refund_and_balance_adjustment_with_audit(app: Application) {
     freeze(&app, "2027-02-10");
     let id = create_card(&app, 15).await;

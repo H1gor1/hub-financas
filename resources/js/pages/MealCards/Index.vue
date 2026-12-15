@@ -102,7 +102,8 @@ function closeForm() {
                                     {{ money(formatBRL(summary.recharge.daily_budget)) }}
                                 </dd>
                                 <dd class="text-hero-muted">
-                                    Até {{ formatDate(summary.recharge.next_on) }} · {{ summary.recharge.days }} dias
+                                    Até {{ formatDate(summary.recharge.next_on) }} ·
+                                    {{ summary.recharge.days === 1 ? '1 dia' : summary.recharge.days + ' dias' }}
                                 </dd>
                             </div>
                         </dl>
