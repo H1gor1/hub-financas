@@ -35,24 +35,32 @@ function normalize(value: string | null) {
     return trimmed === '-0' ? '0' : trimmed;
 }
 
+export function canonicalInput(value?: string | null) {
+    return normalize(value ?? null) ?? '';
+}
+
 export function decimalInput(value?: string | null) {
     return normalize(value ?? null)?.replace('.', ',') ?? '';
 }
 
-function parseInput(input: string) {
+function parseInput(input: string, canonical = false) {
+    if (canonical) {
+        const trimmed = input.trim().replace(/−/g, '-');
+        return trimmed === '' ? null : normalize(trimmed);
+    }
     const text = input.replace(/R\$|\s/g, '');
     // Em pt-BR, 1.000 é mil. Frações menores que um também aceitam 0.001.
     if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(text)) return text.replaceAll('.', '');
     return normalize(parseDecimalBR(text));
 }
 
-export function transactionFields(form: Draft, entry?: Entry) {
+export function transactionFields(form: Draft, entry?: Entry, options?: { canonical?: boolean }) {
     const fields: Record<string, string | null> = {};
     if (form.trade_date !== entry?.trade_date) fields.trade_date = form.trade_date;
     const notes = form.notes.trim() || null;
     if (!entry || notes !== (entry.notes?.trim() || null)) fields.notes = notes;
     for (const key of numericFields(form, entry)) {
-        const value = parseInput(form[key]) ?? (key === 'fees' ? '0' : null);
+        const value = parseInput(form[key], options?.canonical) ?? (key === 'fees' ? '0' : null);
         if (!entry || value !== normalize(entry[key])) fields[key] = value;
     }
     return fields;
