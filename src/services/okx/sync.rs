@@ -152,7 +152,7 @@ pub async fn run_with_ptax(
     ] {
         if truncated {
             let warning = format!(
-                "Paginação de {label} atingiu o teto de {MAX_PAGES} páginas; registros mais antigos podem ter ficado de fora."
+                "Paginação de {label} foi interrompida antes do fim (teto de {MAX_PAGES} páginas ou cursor sem avanço); registros mais antigos podem ter ficado de fora."
             );
             tracing::warn!(endpoint = label, max_pages = MAX_PAGES, "{warning}");
             warnings.push(warning);
@@ -531,11 +531,14 @@ async fn candidates_from_fill(
                 )
             }
             TransactionKind::Sell => {
-                let fee_brl = (paid_fee * price * quote_to_brl).round_dp(8);
+                // Na venda spot com taxa cobrada na base (ex.: BTC), saem `fillSz + fee` da posição
+                // pelo mesmo valor líquido `gross_brl`, sem precisar de `Fee` com quantidade.
+                let total_spent_qty = (qty + paid_fee).normalize();
+                let effective_unit_price = (gross_brl / total_spent_qty).round_dp(8);
                 (
-                    qty,
-                    (price * quote_to_brl).round_dp(8),
-                    fee_brl,
+                    total_spent_qty,
+                    effective_unit_price,
+                    Decimal::ZERO,
                     Decimal::ZERO,
                     Some(format!("taxa na base: {} {base}", paid_fee.normalize())),
                 )
@@ -585,7 +588,7 @@ async fn candidates_from_fill(
     }];
 
     // Contrapartida da moeda de cotação (caixa BRL ou posição de stablecoin/USD).
-    if let Some(counterparty) = fill_quote_counterparty(
+    legs.extend(fill_quote_counterparties(
         account_id,
         &inst_id,
         &external_id,
@@ -597,15 +600,13 @@ async fn candidates_from_fill(
         quote_fee,
         quote_to_brl,
         fx_rate,
-    ) {
-        legs.push(counterparty);
-    }
+    ));
 
     Ok(ConversionOutcome::Ready(legs))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn fill_quote_counterparty(
+fn fill_quote_counterparties(
     account_id: i64,
     inst_id: &str,
     external_id: &str,
@@ -617,7 +618,7 @@ fn fill_quote_counterparty(
     quote_fee: Decimal,
     quote_to_brl: Decimal,
     fx_rate: Option<Decimal>,
-) -> Option<OkxCandidate> {
+) -> Vec<OkxCandidate> {
     let key_hash = okx_key_hash(account_id, "fill_quote", external_id);
     let notes = Some(format!("OKX contrapartida {inst_id} ({quote}) #{external_id}"));
 
@@ -625,11 +626,11 @@ fn fill_quote_counterparty(
         let delta = match base_kind {
             TransactionKind::Buy => -(gross_quote + quote_fee),
             TransactionKind::Sell => gross_quote - quote_fee,
-            _ => return None,
+            _ => return Vec::new(),
         }
         .round_dp(8);
         if delta.is_zero() {
-            return None;
+            return Vec::new();
         }
         let kind = TransactionKind::BalanceAdjustment;
         let content_hash = content_hash(
@@ -643,7 +644,7 @@ fn fill_quote_counterparty(
             None,
             notes.as_deref(),
         );
-        return Some(OkxCandidate {
+        return vec![OkxCandidate {
             timestamp_ms,
             sort_tiebreaker: format!("fill:{external_id}"),
             leg_order: 1,
@@ -659,49 +660,90 @@ fn fill_quote_counterparty(
             currency: "BRL".to_string(),
             fx_rate: None,
             notes,
+        }];
+    }
+
+    // Moeda de cotação USD/USDT/USDC rastreada como ativo no livro-razão:
+    // na compra da base, a venda da stablecoin corresponde estritamente a `gross_quote` convertido,
+    // e eventual taxa (`quote_fee`) sai por `TransferOut` ao PM sem gerar lucro/prejuízo artificial
+    // (o custo em BRL da taxa já está contabilizado uma única vez em `fees` da perna base).
+    let (kind, trade_qty) = match base_kind {
+        TransactionKind::Buy => (TransactionKind::Sell, gross_quote.normalize()),
+        TransactionKind::Sell => (TransactionKind::Buy, (gross_quote - quote_fee).normalize()),
+        _ => return Vec::new(),
+    };
+
+    let mut legs = Vec::new();
+    if trade_qty > Decimal::ZERO {
+        let unit_price_brl = quote_to_brl.round_dp(8);
+        let gross_brl = (trade_qty * quote_to_brl).round_dp(8);
+        let content_hash = content_hash(
+            kind,
+            trade_date,
+            Some(trade_qty),
+            Some(unit_price_brl),
+            Some(gross_brl),
+            Decimal::ZERO,
+            "BRL",
+            fx_rate,
+            notes.as_deref(),
+        );
+
+        legs.push(OkxCandidate {
+            timestamp_ms,
+            sort_tiebreaker: format!("fill:{external_id}"),
+            leg_order: 1,
+            key_hash,
+            content_hash,
+            asset_symbol: Some(quote.to_string()),
+            kind,
+            trade_date,
+            quantity: Some(trade_qty),
+            unit_price: Some(unit_price_brl),
+            gross_amount: Some(gross_brl),
+            fees: Decimal::ZERO,
+            currency: "BRL".to_string(),
+            fx_rate,
+            notes,
         });
     }
 
-    // Moeda de cotação USD/USDT/USDC rastreada como ativo no livro-razão.
-    let (kind, quote_qty) = match base_kind {
-        TransactionKind::Buy => (TransactionKind::Sell, (gross_quote + quote_fee).normalize()),
-        TransactionKind::Sell => (TransactionKind::Buy, (gross_quote - quote_fee).normalize()),
-        _ => return None,
-    };
-    if quote_qty <= Decimal::ZERO {
-        return None;
-    }
-    let unit_price_brl = quote_to_brl.round_dp(8);
-    let gross_brl = (quote_qty * quote_to_brl).round_dp(8);
-    let content_hash = content_hash(
-        kind,
-        trade_date,
-        Some(quote_qty),
-        Some(unit_price_brl),
-        Some(gross_brl),
-        Decimal::ZERO,
-        "BRL",
-        fx_rate,
-        notes.as_deref(),
-    );
+    if base_kind == TransactionKind::Buy && quote_fee > Decimal::ZERO {
+        let fee_qty = quote_fee.normalize();
+        let fee_key_hash = okx_key_hash(account_id, "fill_quote_fee", external_id);
+        let fee_notes = Some(format!("OKX taxa em {quote} de {inst_id} #{external_id}"));
+        let fee_content_hash = content_hash(
+            TransactionKind::TransferOut,
+            trade_date,
+            Some(fee_qty),
+            None,
+            None,
+            Decimal::ZERO,
+            "BRL",
+            None,
+            fee_notes.as_deref(),
+        );
 
-    Some(OkxCandidate {
-        timestamp_ms,
-        sort_tiebreaker: format!("fill:{external_id}"),
-        leg_order: 1,
-        key_hash,
-        content_hash,
-        asset_symbol: Some(quote.to_string()),
-        kind,
-        trade_date,
-        quantity: Some(quote_qty),
-        unit_price: Some(unit_price_brl),
-        gross_amount: Some(gross_brl),
-        fees: Decimal::ZERO,
-        currency: "BRL".to_string(),
-        fx_rate,
-        notes,
-    })
+        legs.push(OkxCandidate {
+            timestamp_ms,
+            sort_tiebreaker: format!("fill:{external_id}"),
+            leg_order: 2,
+            key_hash: fee_key_hash,
+            content_hash: fee_content_hash,
+            asset_symbol: Some(quote.to_string()),
+            kind: TransactionKind::TransferOut,
+            trade_date,
+            quantity: Some(fee_qty),
+            unit_price: None,
+            gross_amount: None,
+            fees: Decimal::ZERO,
+            currency: "BRL".to_string(),
+            fx_rate: None,
+            notes: fee_notes,
+        });
+    }
+
+    legs
 }
 
 async fn candidate_from_deposit(
@@ -756,15 +798,16 @@ async fn candidate_from_deposit(
             Some(rate.round_dp(8)),
         )
     } else {
-        // Transferência externa de cripto (sem preço de compra informado pela corretora).
-        (
-            Some(ccy.clone()),
-            TransactionKind::TransferIn,
-            Some(amount),
-            None,
-            None,
-            None,
-        )
+        // Depósito externo de cripto sem custo de aquisição conhecido: fica pendente para não diluir o PM.
+        return Ok(ConversionOutcome::Pending(PendingConversion {
+            kind: "deposit".to_string(),
+            external_id: deposit.dep_id.clone(),
+            inst_id: None,
+            trade_date: trade_date.to_string(),
+            currency: ccy,
+            reason: "depósito cripto sem custo de aquisição conhecido: informe o custo de aquisição para lançar a transferência"
+                .to_string(),
+        }));
     };
 
     let notes = Some(format!("OKX depósito {ccy} #{}", deposit.dep_id));
@@ -985,26 +1028,38 @@ async fn candidate_from_bill(
                 reason: "PTAX indisponível para converter bill em BRL".to_string(),
             }));
         };
-        let kind = if bal_chg > Decimal::ZERO {
-            TransactionKind::Interest
+        if bal_chg > Decimal::ZERO {
+            // Rendimentos em unidades do ativo (ex.: Simple Earn) entram como `bonus` ao custo PTAX.
+            (
+                Some(ccy.clone()),
+                TransactionKind::Bonus,
+                Some(amount),
+                Some(rate.round_dp(8)),
+                Some((amount * rate).round_dp(8)),
+                Some(rate.round_dp(8)),
+            )
         } else {
-            TransactionKind::Fee
-        };
+            (
+                Some(ccy.clone()),
+                TransactionKind::Fee,
+                None,
+                None,
+                Some((amount * rate).round_dp(8)),
+                Some(rate.round_dp(8)),
+            )
+        }
+    } else if bal_chg > Decimal::ZERO {
+        // Rendimento em unidades de cripto entra como `bonus` a custo zero até eventual ajuste manual.
         (
             Some(ccy.clone()),
-            kind,
+            TransactionKind::Bonus,
             Some(amount),
-            Some(rate.round_dp(8)),
-            Some((amount * rate).round_dp(8)),
-            Some(rate.round_dp(8)),
+            None,
+            None,
+            None,
         )
     } else {
-        let kind = if bal_chg > Decimal::ZERO {
-            TransactionKind::Interest
-        } else {
-            TransactionKind::Fee
-        };
-        (Some(ccy.clone()), kind, Some(amount), None, None, None)
+        (Some(ccy.clone()), TransactionKind::Fee, None, None, None, None)
     };
 
     let notes = Some(format!(

@@ -368,6 +368,7 @@ impl VerifiedOkxClient {
                 break;
             }
             if next_cursor.is_none() || next_cursor == after {
+                truncated = true;
                 break;
             }
             if page + 1 == MAX_PAGES {

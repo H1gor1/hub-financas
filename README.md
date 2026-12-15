@@ -97,7 +97,7 @@ unset proxy_secret
 
 Crie uma API Key v5 na OKX marcando **exclusivamente** a permissão `Read` (desmarque `Trade` e `Withdraw`) e restrinja a chave por **IP Whitelist** ao IPv4 público fixo da VM Oracle. Antes de consultar saldos ou histórico, o app verifica `GET /api/v5/account/config` e **recusa** qualquer chave cujo `perm` não seja estritamente `read_only`.
 
-Grave os três segredos no Podman em uma sessão sem histórico (`set +x`). Apenas `patrimonio-web` e `patrimonio-worker` montam esses segredos (`patrimonio-scheduler` só enfileira o job). Se ainda não quiser ativar a sincronização da OKX, crie os três segredos vazios (`printf '' | podman secret create ...`): o job `sync_okx` registra `"não configurado"` em `job_runs` e segue sem erro.
+Grave os três segredos no Podman em uma sessão sem histórico (`set +x`). Apenas `patrimonio-web` e `patrimonio-worker` montam esses segredos (`patrimonio-scheduler` só enfileira o job). Se ainda não quiser ativar a sincronização da OKX, crie os três segredos com um único espaço (`printf ' ' | podman secret create ...`), porque o Podman recusa segredo vazio. O app ignora valores em branco, e o job `sync_okx` registra `"não configurado"` em `job_runs` e segue sem erro.
 
 ```sh
 set +x
