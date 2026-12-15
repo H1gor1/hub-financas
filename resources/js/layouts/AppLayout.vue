@@ -5,6 +5,7 @@ import { Link, router, usePage } from '@inertiajs/vue3';
 import { nextTick, computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 import { reducedMotion, shake, staggerDelay } from '@/lib/motion';
+import { useRecordFeedback } from '@/lib/record-feedback';
 import PageSkeleton from '@/components/PageSkeleton.vue';
 import BrandMark from '@/components/BrandMark.vue';
 import MoreMenu from '@/components/MoreMenu.vue';
@@ -26,6 +27,7 @@ const isActive = (href: string) =>
     page.url === href || page.url.startsWith(`${href}/`) || page.url.startsWith(`${href}?`);
 const dark = computed(() => theme.value === 'dark');
 
+useRecordFeedback();
 const main = ref<HTMLElement>();
 const pending = ref('');
 const skeleton = ref(false);

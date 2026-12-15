@@ -83,8 +83,9 @@ function remove(row: Row) {
     <p v-if="!visible.length" class="empty">
         {{ transactions.length ? 'Nenhuma transação com estes filtros.' : 'Suas transações aparecerão aqui.' }}
     </p>
-    <div v-else>
+    <TransitionGroup tag="div" class="relative" name="records">
         <button
+            :data-record="`/transactions/${row.entry.id}`"
             v-for="row in visible"
             :key="row.entry.id"
             class="row record"
@@ -105,7 +106,7 @@ function remove(row: Row) {
                 ><small>{{ relativeDate(row.entry.trade_date, today) }}</small></span
             >
         </button>
-    </div>
+    </TransitionGroup>
     <PanelDialog v-if="selected" title="Transação" @close="selected = undefined">
         <dl class="details">
             <dt>Descrição</dt>

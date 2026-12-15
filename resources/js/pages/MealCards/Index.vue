@@ -130,6 +130,7 @@ function closeForm() {
                 <Link
                     v-for="item in cards"
                     data-stagger
+                    :data-record="`/meal-cards/${item.id}`"
                     :key="item.id"
                     :href="`/meal-cards/${item.id}`"
                     :aria-current="item.id === card?.id ? 'page' : undefined"
@@ -193,7 +194,12 @@ function closeForm() {
                 <p v-if="!entries.data.length" class="text-sm text-secondary">Nenhum lançamento nesta página.</p>
                 <ul v-else>
                     <li v-for="entry in entries.data" :key="entry.id">
-                        <button class="row record" type="button" @click="selected = entry">
+                        <button
+                            :data-record="`/meal-cards/${card.id}/entries/${entry.id}`"
+                            class="row record"
+                            type="button"
+                            @click="selected = entry"
+                        >
                             <Initials :name="entry.merchant ?? entryKinds[entry.kind]" />
                             <span class="record-name">
                                 <strong>{{ entry.merchant ?? entryKinds[entry.kind] }}</strong>

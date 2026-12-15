@@ -131,17 +131,22 @@ function classAndCurrency(asset: Asset): string {
                     </button>
                 </div>
 
-                <div v-else class="space-y-8">
+                <TransitionGroup name="records" tag="div" class="relative space-y-8">
                     <section v-for="group in groups" :key="group.key" :aria-labelledby="`asset-group-${group.key}`">
                         <div class="mb-2 flex items-baseline justify-between gap-2">
                             <h2 :id="`asset-group-${group.key}`" class="section-title mb-0">{{ group.label }}</h2>
                             <span class="text-sm text-secondary">{{ group.assets.length }}</span>
                         </div>
 
-                        <div class="overflow-hidden rounded-[20px] border border-divider">
+                        <TransitionGroup
+                            name="records"
+                            tag="div"
+                            class="relative overflow-hidden rounded-[20px] border border-divider"
+                        >
                             <button
                                 v-for="asset in group.assets"
                                 :key="asset.id"
+                                :data-record="`/assets/${asset.id}`"
                                 type="button"
                                 class="row record card-row"
                                 aria-haspopup="dialog"
@@ -173,9 +178,9 @@ function classAndCurrency(asset: Asset): string {
                                 </span>
                                 <span class="shrink-0 text-secondary" aria-hidden="true">›</span>
                             </button>
-                        </div>
+                        </TransitionGroup>
                     </section>
-                </div>
+                </TransitionGroup>
             </template>
         </section>
 

@@ -780,3 +780,36 @@ button,
         padding-block: 8px;
     }
 }
+.records-move,
+.records-leave-active {
+    transition:
+        transform var(--dur-base) var(--ease-out),
+        opacity var(--dur-fast);
+}
+.records-leave-active {
+    pointer-events: none;
+    position: absolute;
+    width: 100%;
+}
+.records-leave-to {
+    opacity: 0;
+    transform: scaleY(0.15);
+}
+.changed-record {
+    position: relative;
+}
+.changed-record::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--brand);
+    opacity: 0.18;
+    border-radius: 14px;
+    pointer-events: none;
+    animation: highlight 1s ease-out forwards;
+}
+@keyframes highlight {
+    to {
+        opacity: 0;
+    }
+}
