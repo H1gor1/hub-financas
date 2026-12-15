@@ -20,6 +20,8 @@ const open = ref(false);
     <PanelDialog v-if="open" title="Mais opções" @close="open = false">
         <nav aria-label="Mais opções">
             <Link
+                prefetch
+                :cache-for="3000"
                 v-for="item in links"
                 :key="item.href"
                 :href="item.href"

@@ -5,6 +5,7 @@ import { Link, router, usePage } from '@inertiajs/vue3';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 import { reducedMotion, staggerDelay } from '@/lib/motion';
+import PageSkeleton from '@/components/PageSkeleton.vue';
 import BrandMark from '@/components/BrandMark.vue';
 import MoreMenu from '@/components/MoreMenu.vue';
 import PrivacyToggle from '@/components/PrivacyToggle.vue';
@@ -26,6 +27,9 @@ const isActive = (href: string) =>
 const dark = computed(() => theme.value === 'dark');
 
 const main = ref<HTMLElement>();
+const pending = ref('');
+const skeleton = ref(false);
+let timer: ReturnType<typeof setTimeout>;
 const navigating = ref(false);
 let stopStart: (() => void) | undefined;
 let stopFinish: (() => void) | undefined;
@@ -49,14 +53,25 @@ onMounted(() => {
             );
         }
     }
-    stopStart = router.on('start', () => {
+    stopStart = router.on('start', ({ detail: { visit } }) => {
+        if (visit.prefetch || visit.async || visit.method !== 'get') return;
         navigating.value = true;
+        pending.value = visit.url.pathname;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            skeleton.value = true;
+        }, 400);
     });
-    stopFinish = router.on('finish', () => {
+    stopFinish = router.on('finish', ({ detail: { visit } }) => {
+        if (visit.prefetch || visit.async || visit.url.pathname !== pending.value) return;
+        clearTimeout(timer);
+        skeleton.value = false;
+        pending.value = '';
         navigating.value = false;
     });
 });
 onBeforeUnmount(() => {
+    clearTimeout(timer);
     stopStart?.();
     stopFinish?.();
 });
@@ -69,6 +84,8 @@ onBeforeUnmount(() => {
                 class="container-page grid grid-cols-[1fr_auto] items-center gap-y-3 border-b border-hero-divider py-4 min-[801px]:h-[88px] min-[801px]:grid-cols-[1fr_auto_1fr] min-[801px]:py-0"
             >
                 <Link
+                    prefetch
+                    :cache-for="3000"
                     href="/"
                     class="col-start-1 row-start-1 flex w-fit items-center gap-2"
                     aria-label="Patrimônio — início"
@@ -79,16 +96,22 @@ onBeforeUnmount(() => {
 
                 <nav
                     aria-label="Navegação principal"
-                    class="col-span-2 col-start-1 row-start-2 flex gap-1 max-[800px]:justify-between max-[800px]:gap-0 min-[801px]:col-span-1 min-[801px]:col-start-2 min-[801px]:row-start-1"
+                    class="snap-strip col-span-2 col-start-1 row-start-2 flex gap-1 max-[800px]:justify-between max-[800px]:gap-0 min-[801px]:col-span-1 min-[801px]:col-start-2 min-[801px]:row-start-1"
                 >
                     <Link
+                        prefetch
+                        :cache-for="3000"
                         v-for="link in links"
                         :key="link.href"
                         :href="link.href"
                         :aria-label="link.label"
                         :aria-current="isActive(link.href) ? 'page' : undefined"
-                        class="flex h-[41px] shrink-0 items-center rounded-[99px] px-[19px] text-[15px] font-[510] transition-[opacity,transform,background-color] duration-[160ms] hover:opacity-80 active:scale-[0.97] max-[1000px]:px-3 max-[1000px]:text-[14px] max-[440px]:px-[6px] max-[440px]:text-[13px] max-[360px]:px-[3px] max-[360px]:text-[12px]"
-                        :class="isActive(link.href) ? 'bg-hero-control text-hero-text' : 'text-hero-nav'"
+                        class="flex h-[44px] shrink-0 items-center rounded-[99px] px-[19px] text-[15px] font-[510] transition-[opacity,transform,background-color] duration-[160ms] hover:opacity-80 active:scale-[0.97] max-[1000px]:px-3 max-[1000px]:text-[14px] max-[440px]:px-[6px] max-[440px]:text-[13px] max-[360px]:px-[3px] max-[360px]:text-[12px]"
+                        :class="
+                            (pending ? pending === link.href : isActive(link.href))
+                                ? 'bg-hero-control text-hero-text'
+                                : 'text-hero-nav'
+                        "
                     >
                         <template v-if="link.short"
                             ><span class="max-[1000px]:hidden">{{ link.label }}</span
@@ -102,7 +125,7 @@ onBeforeUnmount(() => {
                     <PrivacyToggle v-if="!$slots.summary" class="bg-hero-control" />
                     <button
                         type="button"
-                        class="grid size-11 place-items-center rounded-full bg-hero-control text-hero-text transition-[opacity,transform] duration-[160ms] hover:opacity-80 active:scale-[0.95] max-[800px]:size-[38px]"
+                        class="grid size-11 place-items-center rounded-full bg-hero-control text-hero-text transition-[opacity,transform] duration-[160ms] hover:opacity-80 active:scale-[0.95]"
                         aria-label="Modo escuro"
                         :aria-pressed="dark"
                         title="Modo escuro"
@@ -152,11 +175,13 @@ onBeforeUnmount(() => {
 
         <main
             ref="main"
-            class="container-page flex-1 py-12 transition-opacity duration-150 max-[800px]:py-8"
-            :class="{ 'opacity-80': navigating }"
+            class="container-page relative flex-1 py-12 transition-opacity duration-150 max-[800px]:py-8"
+            @pointerdown="skeleton = false"
+            @focusin="skeleton = false"
             :aria-busy="navigating || undefined"
         >
             <slot />
+            <PageSkeleton v-if="skeleton" :chart="pending === '/'" />
         </main>
 
         <footer class="container-page pb-8 text-[14px] text-footer">

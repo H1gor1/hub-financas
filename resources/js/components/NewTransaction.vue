@@ -6,7 +6,7 @@ defineProps<Options>();
 const open = ref(false);
 </script>
 <template>
-    <button class="primary-action" type="button" aria-haspopup="dialog" @click="open = true">
+    <button class="primary-action new-entry" type="button" aria-haspopup="dialog" @click="open = true">
         <svg
             width="20"
             height="20"

@@ -26,7 +26,13 @@ function step(delta: number) {
 </script>
 <template>
     <section class="history" aria-label="Evolução do patrimônio">
-        <div class="periods" role="group" aria-label="Período do gráfico">
+        <div
+            class="periods segments snap-strip"
+            :style="{ '--count': Object.keys(periods).length, '--index': Object.keys(periods).indexOf(period) }"
+            role="group"
+            aria-label="Período do gráfico"
+        >
+            <span class="selection" aria-hidden="true"><span :key="period" /></span>
             <button v-for="(_, key) in periods" :key="key" :aria-pressed="key === period" @click="period = key">
                 {{ key }}
             </button>
@@ -114,19 +120,19 @@ function step(delta: number) {
     justify-content: space-between;
 }
 .periods {
-    justify-content: flex-end;
-    gap: 5px;
+    max-width: 370px;
+    margin-left: auto;
+    --selected-bg: var(--hero-control);
 }
 .periods button {
-    height: 34px;
-    padding: 0 15px;
+    height: 44px;
+    padding: 0 4px;
     border-radius: 99px;
     font-size: 14px;
     font-weight: 510;
     color: var(--hero-nav);
 }
 .periods button[aria-pressed='true'] {
-    background: var(--hero-control);
     color: white;
 }
 .plot {
@@ -168,7 +174,7 @@ function step(delta: number) {
         gap: 0;
     }
     .periods button {
-        padding: 0 10px;
+        padding: 0 4px;
     }
     .plot {
         height: 155px;

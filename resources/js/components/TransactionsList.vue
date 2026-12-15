@@ -59,7 +59,8 @@ function remove(row: Row) {
 </script>
 <template>
     <div v-if="filters" class="mb-5 flex flex-wrap items-center justify-between gap-4">
-        <div class="flex gap-1">
+        <div class="segments" :style="{ '--index': ['Todas', 'Entradas', 'Saídas'].indexOf(filter) }">
+            <span class="selection" aria-hidden="true"><span :key="filter" /></span>
             <button
                 v-for="item in ['Todas', 'Entradas', 'Saídas']"
                 :key="item"

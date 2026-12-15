@@ -72,7 +72,13 @@ function submit() {
     </div>
 
     <form v-else class="dialog-form" @submit.prevent="submit">
-        <div role="group" aria-label="Tipo de movimentação" class="grid grid-cols-3 gap-2 max-[380px]:gap-1.5">
+        <div
+            role="group"
+            aria-label="Tipo de movimentação"
+            class="segments"
+            :style="{ '--index': Object.keys(balanceOperations).indexOf(form.operation) }"
+        >
+            <span class="selection" aria-hidden="true"><span :key="form.operation" /></span>
             <button
                 v-for="(label, op) in balanceOperations"
                 :key="op"

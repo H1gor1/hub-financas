@@ -160,7 +160,7 @@ function isForeignCurrency(currency: string): boolean {
                 </p>
                 <button
                     type="button"
-                    class="btn btn-action mt-6 min-h-11"
+                    class="btn btn-control mt-6 min-h-11"
                     aria-haspopup="dialog"
                     @click="openNewInstitution()"
                 >

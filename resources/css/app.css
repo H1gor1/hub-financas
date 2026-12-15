@@ -498,7 +498,7 @@ select {
     .panel:not(.dragging, .opening)[open] {
         transition-timing-function: var(--ease-out), var(--ease-spring);
     }
-    .dialog-form > :is(button[type='submit'], div:has(> button[type='submit'])) {
+    .dialog-form > button[type='submit'] {
         position: sticky;
         bottom: 0;
         z-index: 1;
@@ -652,6 +652,135 @@ html:has(dialog[open]) {
     }
     button:active,
     a:active {
+        transform:none !important;
         scale: none !important;
+    }
+}
+
+.snap-strip {
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+}
+.snap-strip > :is(a, button) {
+    scroll-snap-align: center;
+}
+.segments {
+    position: relative;
+    isolation: isolate;
+    --count: 3;
+    display: grid;
+    grid-template-columns: repeat(var(--count), minmax(44px, 1fr));
+    border-radius: 99px;
+    background: var(--control);
+}
+.segments.periods {
+    display: grid;
+    background: transparent;
+}
+.segments button {
+    background: transparent;
+}
+.selection {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: max(44px, calc(100% / var(--count)));
+    z-index: -1;
+    transform: translateX(calc(100% * var(--index)));
+    transition: transform var(--dur-base) var(--ease-out);
+}
+.selection > span {
+    display: block;
+    height: 100%;
+    border-radius: 99px;
+    background: var(--selected-bg, var(--action));
+    animation: stretch var(--dur-base) var(--ease-out);
+}
+@keyframes stretch {
+    40% {
+        transform: scale(1.12, 0.93);
+    }
+}
+@keyframes anticipate {
+    35% {
+        transform: rotate(-36deg);
+    }
+}
+.anticipate {
+    animation: anticipate var(--dur-base);
+}
+@keyframes reveal {
+    from {
+        opacity: 0;
+        transform: scale(0.6) rotate(-25deg);
+    }
+}
+.success-mark,
+button[aria-pressed] svg {
+    animation: reveal var(--dur-base) var(--ease-spring);
+}
+button,
+.btn,
+.primary-action,
+.row,
+.more,
+.close,
+nav a {
+    transition:
+        transform var(--dur-base) var(--ease-spring),
+        opacity var(--dur-fast);
+}
+:is(button, a):active:not(:disabled) {
+    transition-duration: 70ms;
+    transform: scale(0.97);
+}
+.btn,
+button,
+nav a,
+.field {
+    min-height: 44px;
+}
+button,
+.close {
+    min-width: 44px;
+}
+@media (max-width: 800px) {
+    .hero-summary div:has(> .new-entry) {
+        position: fixed;
+        left: 5.5%;
+        justify-content: flex-end;
+        z-index: 20;
+        bottom: calc(16px + env(safe-area-inset-bottom));
+        right: 5.5%;
+        margin-top:0;
+        pointer-events:none;
+    }
+    .hero-summary div:has(> .new-entry) > button {
+        pointer-events:auto;
+        box-shadow:0 5px 18px #0003;
+    }
+    .new-entry {
+        flex:1;
+        max-width:260px;
+        background: #4d4fdf;
+        color: white;
+        height: 54px;
+
+    }
+    body:has(.new-entry) footer {
+        padding-bottom: calc(96px + env(safe-area-inset-bottom));
+    }
+    body:has(.new-entry) .toast-host {
+        bottom: calc(82px + env(safe-area-inset-bottom));
+    }
+    .record {
+        scroll-margin-bottom: 88px;
+    }
+    .panel form > div:has(> button[type='submit']) {
+        position: sticky;
+        bottom: 0;
+        background: var(--dialog);
+        padding-block: 8px;
     }
 }

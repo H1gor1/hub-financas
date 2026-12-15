@@ -105,7 +105,7 @@ function classAndCurrency(asset: Asset): string {
                     Cadastre ações, FIIs, ETFs, renda fixa ou cripto manualmente, ou importe suas planilhas da B3.
                 </p>
                 <div class="mt-6 flex flex-wrap justify-center gap-3">
-                    <button type="button" class="btn btn-action min-h-11" aria-haspopup="dialog" @click="openCreate()">
+                    <button type="button" class="btn btn-control min-h-11" aria-haspopup="dialog" @click="openCreate()">
                         Novo ativo
                     </button>
                     <Link href="/imports" class="btn btn-control min-h-11">Importar da B3</Link>
