@@ -44,18 +44,24 @@ const sheetOrder = [
     'Movimentação',
     'Produto',
     'Código de Negociação',
+    'Código',
     'Instituição',
     'Quantidade',
     'Preço unitário',
     'Preço de Fechamento',
+    'Preço Atualizado CURVA',
     'Valor da Operação',
     'Valor Atualizado',
+    'Valor Atualizado CURVA',
 ];
 const position = (col: string) => {
     const index = sheetOrder.indexOf(col);
     return index === -1 ? sheetOrder.length : index;
 };
-const columns = computed(() => Object.keys(props.rows[0]?.raw ?? {}).sort((a, b) => position(a) - position(b)));
+const columns = computed(() => {
+    const names = new Set(props.rows.flatMap((row) => Object.keys(row.raw)));
+    return [...names].sort((a, b) => position(a) - position(b));
+});
 const isPreview = computed(() => props.batch.status === 'preview');
 const tone: Record<string, string> = {
     new: 'text-positive',
@@ -82,6 +88,13 @@ function confirm() {
         <p v-if="batch.summary.already_confirmed" class="mb-4 text-sm text-negative">
             Este mesmo arquivo já foi confirmado antes. As linhas aparecem como "já importada" e não serão duplicadas.
         </p>
+
+        <section v-if="batch.summary.ignored_sheets?.length" class="mb-4 text-sm">
+            <h2 class="font-medium text-negative">Abas ignoradas</h2>
+            <ul class="list-inside list-disc">
+                <li v-for="sheet in batch.summary.ignored_sheets" :key="sheet">{{ sheet }}</li>
+            </ul>
+        </section>
 
         <dl v-if="batch.summary.counts" class="mb-6 flex flex-wrap gap-x-6 gap-y-1 text-sm">
             <div v-for="(count, action) in batch.summary.counts" :key="action">

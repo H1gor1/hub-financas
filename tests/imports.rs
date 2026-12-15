@@ -1,8 +1,8 @@
 //! Importação da B3 via HTTP: prévia → confirmar → revisão. Planilhas fictícias geradas em memória.
 
 use app::models::{
-    Account, AccountKind, Asset, AssetClass, ImportBatch, ImportRow, Institution, InstitutionKind, Origin,
-    ReviewStatus, RowAction, Transaction,
+    Account, AccountKind, Asset, AssetClass, B3PositionSnapshot, ImportBatch, ImportRow, Institution, InstitutionKind,
+    Origin, ReviewStatus, RowAction, SnapshotSheet, Transaction,
 };
 use app::services::import::divergence;
 use app::testing::via_proxy;
@@ -117,6 +117,60 @@ async fn resolving_review_item_creates_transaction_with_origin_import_b3(app: Ap
     assert_eq!(entry.origin, Origin::ImportB3);
     assert_eq!(entry.account_id, account.id);
     assert_eq!(number(&entry.gross_amount), Some("9.9".parse().unwrap()));
+}
+
+#[laravel::test]
+async fn position_preview_reports_incomplete_sheet_and_saves_fixed_income_at_curve(app: Application) {
+    let mut workbook = Workbook::new();
+    let etf = workbook.add_worksheet();
+    etf.set_name("ETF").unwrap();
+    etf.write_row(0, 0, ["Código de Negociação", "Quantidade"]).unwrap();
+
+    let fixed = workbook.add_worksheet();
+    fixed.set_name("Renda Fixa").unwrap();
+    fixed
+        .write_row(
+            0,
+            0,
+            [
+                "Código",
+                "Quantidade",
+                "Preço Atualizado MTM",
+                "Valor Atualizado MTM",
+                "Preço Atualizado CURVA",
+                "Valor Atualizado CURVA",
+            ],
+        )
+        .unwrap();
+    fixed.write_string(1, 0, "CDB-FICT").unwrap();
+    fixed.write_row(1, 1, [2.0, 900.0, 1800.0, 1000.25, 2000.5]).unwrap();
+
+    let file = workbook.save_to_buffer().unwrap();
+    via_proxy(app.post("/imports"))
+        .attach("file", Attachment::from_data(file, "posicao.xlsx"))
+        .form([("kind", "b3_position")])
+        .await
+        .assert_redirect();
+
+    let batch = latest_batch().await;
+    via_proxy(app.get(format!("/imports/{}", batch.id)))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Imports/Preview")
+        .equals(
+            "batch.summary.ignored_sheets.0",
+            "ETF — coluna obrigatória ausente: Preço de Fechamento",
+        );
+    confirm(&app, &batch).await;
+
+    let snapshots = B3PositionSnapshot::query().get().await.unwrap();
+    assert_eq!(snapshots.len(), 1);
+    let snapshot = &snapshots[0];
+    assert_eq!(snapshot.sheet, SnapshotSheet::FixedIncome);
+    assert_eq!(snapshot.code, "CDB-FICT");
+    assert_eq!(number(&snapshot.close_price), Some("1000.25".parse().unwrap()));
+    assert_eq!(number(&snapshot.market_value), Some("2000.5".parse().unwrap()));
 }
 
 #[laravel::test]

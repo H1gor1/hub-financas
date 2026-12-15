@@ -1,5 +1,4 @@
-//! Planilha "Posição": abas Acoes, ETF, Fundo de Investimento e Renda Fixa, cada uma com
-//! Código de Negociação, Quantidade, Preço de Fechamento e Valor Atualizado.
+//! Posição B3: preços na curva para renda fixa e de fechamento para os demais ativos.
 //! Serve para conferir a posição calculada pelo sistema; nunca altera lançamentos.
 
 use rust_decimal::Decimal;
@@ -44,14 +43,11 @@ pub struct PositionFile {
     pub rows: Vec<ParsedRow<PositionRow>>,
     /// Linhas de total (sem código) puladas.
     pub skipped_totals: usize,
-    /// Abas que o sistema não conhece — mostradas na prévia, nunca descartadas em silêncio.
+    /// Nomes das abas desconhecidas e avisos de colunas ausentes nas abas conhecidas.
     pub ignored_sheets: Vec<String>,
 }
 
-const CODE: &str = "Código de Negociação";
 const QTY: &str = "Quantidade";
-const CLOSE: &str = "Preço de Fechamento";
-const VALUE: &str = "Valor Atualizado";
 
 pub fn parse_positions(bytes: &[u8]) -> Result<PositionFile, ImportError> {
     let mut file = PositionFile {
@@ -61,11 +57,22 @@ pub fn parse_positions(bytes: &[u8]) -> Result<PositionFile, ImportError> {
     };
     let mut occurrences = Occurrences::default();
 
+    let mut has_valid_sheet = false;
     for sheet in read_sheets(bytes)? {
-        match PositionSheet::from_sheet_name(&sheet.name) {
-            Some(kind) => parse_sheet(&sheet, kind, &mut occurrences, &mut file)?,
-            None => file.ignored_sheets.push(sheet.name.clone()),
+        let Some(kind) = PositionSheet::from_sheet_name(&sheet.name) else {
+            file.ignored_sheets.push(sheet.name);
+            continue;
+        };
+        match parse_sheet(&sheet, kind, &mut occurrences, &mut file) {
+            Ok(()) => has_valid_sheet = true,
+            Err(error @ ImportError::MissingColumn(_)) => {
+                file.ignored_sheets.push(format!("{} — {error}", sheet.name));
+            }
+            Err(error) => return Err(error),
         }
+    }
+    if !has_valid_sheet {
+        return Err(ImportError::NoPositionSheet(file.ignored_sheets.join("; ")));
     }
     Ok(file)
 }
@@ -76,17 +83,21 @@ fn parse_sheet(
     occ: &mut Occurrences,
     file: &mut PositionFile,
 ) -> Result<(), ImportError> {
+    let (code_column, price_column, value_column) = match kind {
+        PositionSheet::FixedIncome => ("Código", "Preço Atualizado CURVA", "Valor Atualizado CURVA"),
+        _ => ("Código de Negociação", "Preço de Fechamento", "Valor Atualizado"),
+    };
     let (code, qty, close, value) = (
-        sheet.column(CODE)?,
+        sheet.column(code_column)?,
         sheet.column(QTY)?,
-        sheet.column(CLOSE)?,
-        sheet.column(VALUE)?,
+        sheet.column(price_column)?,
+        sheet.column(value_column)?,
     );
 
     for (line, cells) in &sheet.rows {
         let c = |idx| cell(cells, idx);
         let code_text = c(code).display();
-        if code_text.is_empty() {
+        if code_text.is_empty() || code_text.eq_ignore_ascii_case("total") {
             file.skipped_totals += 1;
             continue;
         }
@@ -106,8 +117,8 @@ fn parse_sheet(
                 sheet: kind.clone(),
                 code: code_text.to_uppercase(),
                 qty: c(qty).decimal(QTY)?.ok_or_else(|| RowError::Missing(QTY.into()))?,
-                close_price: c(close).decimal(CLOSE)?,
-                market_value: c(value).decimal(VALUE)?,
+                close_price: c(close).decimal(price_column)?,
+                market_value: c(value).decimal(value_column)?,
             })
         })();
         file.rows.push(ParsedRow {
