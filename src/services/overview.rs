@@ -7,7 +7,7 @@ use laravel::numeric::Decimal;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
-use crate::models::{Account, Asset, Transaction};
+use crate::models::{Account, Asset, AssetItem, Transaction};
 
 #[derive(Serialize)]
 pub struct Point {
@@ -158,7 +158,7 @@ pub async fn cash_total(accounts: &[Account]) -> laravel::Result<Decimal> {
         .normalized())
 }
 
-pub async fn choices() -> laravel::Result<(Vec<Account>, Vec<Asset>)> {
+pub async fn choices() -> laravel::Result<(Vec<Account>, Vec<AssetItem>)> {
     let accounts = Account::query()
         .filter(Account::deleted_at.is_null())
         .order_by(Account::name)
@@ -168,7 +168,10 @@ pub async fn choices() -> laravel::Result<(Vec<Account>, Vec<Asset>)> {
         .filter(Asset::deleted_at.is_null())
         .order_by(Asset::symbol)
         .get()
-        .await?;
+        .await?
+        .into_iter()
+        .map(AssetItem::from)
+        .collect();
     Ok((accounts, assets))
 }
 

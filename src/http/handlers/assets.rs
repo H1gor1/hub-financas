@@ -9,7 +9,7 @@ use laravel::validation::{Sometimes, ValidRequest};
 use crate::actions::manual_edit;
 use crate::audit;
 use crate::http::actor::Actor;
-use crate::models::{Asset, AssetClass, Origin, PriceSource};
+use crate::models::{Asset, AssetClass, AssetItem, Origin, PriceSource};
 
 #[laravel::input(fills = Asset)]
 #[validate(anyone)]
@@ -63,11 +63,14 @@ impl EditAsset {
 }
 
 pub async fn index() -> laravel::Result<Page> {
-    let assets = Asset::query()
+    let assets: Vec<AssetItem> = Asset::query()
         .filter(Asset::deleted_at.is_null())
         .order_by(Asset::symbol)
         .get()
-        .await?;
+        .await?
+        .into_iter()
+        .map(AssetItem::from)
+        .collect();
 
     Ok(inertia::render("Assets/Index", props! { assets }))
 }
@@ -96,19 +99,39 @@ pub async fn update(mut asset: Asset, input: ValidRequest<EditAsset>) -> laravel
     if asset.deleted_at.is_some() {
         return Err(laravel::abort(404));
     }
+    let symbol_changed = matches!(&form.symbol, Sometimes::Present(next) if next != &asset.symbol);
+    let old_logo_path = symbol_changed.then(|| asset.logo_path.clone()).flatten();
     let locked_fields = manual_edit::lock(&asset.locked_fields, &form.sent_fields());
 
     db::transaction(async |tx| {
         audit::set_actor(tx, &actor, Origin::Manual).await?;
-        update!(asset {
-            manually_edited: true,
-            locked_fields,
-            ..form
-        })
-        .await?;
+        if symbol_changed {
+            update!(asset {
+                manually_edited: true,
+                locked_fields,
+                logo_path: None,
+                logo_source: None,
+                logo_fetched_at: None,
+                ..form
+            })
+            .await?;
+        } else {
+            update!(asset {
+                manually_edited: true,
+                locked_fields,
+                ..form
+            })
+            .await?;
+        }
         Ok(())
     })
     .await?;
+
+    if let Some(path) = old_logo_path
+        && let Ok(disk) = laravel::storage::disk(crate::services::logos::LOGO_DISK)
+    {
+        let _ = disk.delete(&path).await;
+    }
 
     Ok(Redirect::back())
 }

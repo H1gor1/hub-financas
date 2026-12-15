@@ -1,6 +1,6 @@
 use laravel::schedule::{self, Schedule};
 
-use crate::jobs::{SyncBrapiQuotes, SyncCoinGeckoQuotes, SyncOkx, SyncPtaxRates};
+use crate::jobs::{SyncBrapiQuotes, SyncCoinGeckoLogos, SyncCoinGeckoQuotes, SyncOkx, SyncPtaxRates};
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
@@ -13,6 +13,11 @@ fn schedule(schedule: &mut Schedule) {
     schedule
         .job(SyncCoinGeckoQuotes)
         .cron("35 10,11 * * *")
+        .when(async || Ok(laravel::now().in_tz("America/Sao_Paulo")?.hour() == 8))
+        .on_one_runner();
+    schedule
+        .job(SyncCoinGeckoLogos)
+        .cron("45 10,11 * * *")
         .when(async || Ok(laravel::now().in_tz("America/Sao_Paulo")?.hour() == 8))
         .on_one_runner();
     schedule

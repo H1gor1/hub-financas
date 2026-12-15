@@ -10,7 +10,9 @@ use serde::Serialize;
 
 use super::{Http, SyncReport, held_assets, setting, tracked, write_history, write_intraday};
 use crate::config::services::Brapi;
+use crate::jobs::FetchAssetLogo;
 use crate::models::{ApiQuota, MarketSource, Price, PriceSource};
+use crate::services::logos;
 
 const FREE_LIMIT: i64 = 1_000;
 const DEFAULT_RESERVE: i64 = 200;
@@ -142,6 +144,7 @@ async fn batch(client: &BrapiClient<Http>, force: bool) -> laravel::Result<SyncR
                         report.failed(&asset.symbol, "moeda da cotação não suportada");
                         break;
                     }
+                    let logo_url = quote.logo_url;
                     let fetched_at = laravel::now().timestamp();
                     db::transaction(async |_| {
                         write_history(
@@ -167,6 +170,18 @@ async fn batch(client: &BrapiClient<Http>, force: bool) -> laravel::Result<SyncR
                         Ok(())
                     })
                     .await?;
+                    if let Some(url) = logo_url
+                        && logos::needs_refresh(asset, fetched_at)
+                        && !logos::in_cooldown(&logos::asset_cooldown_key(asset.id)).await
+                    {
+                        FetchAssetLogo {
+                            asset_id: asset.id,
+                            url,
+                            source: "brapi".into(),
+                        }
+                        .dispatch()
+                        .await?;
+                    }
                     report.saved += 1;
                 }
                 Err(error) => {
