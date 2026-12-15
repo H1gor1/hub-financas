@@ -2,9 +2,11 @@
 import { useForm } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
-import { parseDecimalBR } from '@/lib/format';
+import LoadingSpinner from '@/components/LoadingSpinner.vue';
+import MoneyInput from '@/components/MoneyInput.vue';
 import { balanceOperations, type BalanceOperation } from '@/lib/labels';
 import { valuesHidden } from '@/lib/privacy';
+import { notify } from '@/lib/toast';
 
 const props = defineProps<{
     account: { id: number; name: string; currency: string };
@@ -32,6 +34,12 @@ const amountLabel = computed(() =>
     form.operation === 'set_balance' ? `Saldo real (${currencyLabel.value})` : `Valor (${currencyLabel.value})`,
 );
 
+const toastMessages: Record<BalanceOperation, string> = {
+    deposit: 'Entrada registrada',
+    withdraw: 'Saída registrada',
+    set_balance: 'Saldo atualizado',
+};
+
 const knownFields = new Set(['operation', 'amount', 'on_date', 'notes']);
 const otherErrors = computed(() =>
     Object.entries(form.errors)
@@ -40,15 +48,17 @@ const otherErrors = computed(() =>
 );
 
 function submit() {
+    const operation = form.operation;
     form.transform((data) => ({
         operation: data.operation,
-        amount: parseDecimalBR(data.amount),
+        amount: data.amount === '' ? null : data.amount,
         on_date: data.on_date,
         notes: data.notes.trim() || null,
     })).post(`/accounts/${props.account.id}/balance`, {
         preserveScroll: true,
         onSuccess: () => {
             form.reset('amount', 'notes');
+            notify(toastMessages[operation]);
             emit('saved');
         },
     });
@@ -78,12 +88,10 @@ function submit() {
 
         <label>
             {{ amountLabel }}
-            <input
+            <MoneyInput
                 v-model="form.amount"
-                inputmode="decimal"
-                autocomplete="off"
-                placeholder="0,00"
-                class="field"
+                :currency="account.currency"
+                :allow-negative="form.operation === 'set_balance'"
                 required
                 :aria-invalid="!!form.errors.amount"
             />
@@ -112,7 +120,7 @@ function submit() {
             <template v-if="form.operation === 'set_balance'">
                 {{
                     hasBalance
-                        ? 'Lança um ajuste automático pela diferença entre o saldo atual e o saldo real informado.'
+                        ? 'Lança um ajuste automático pela diferença entre o saldo atual e o saldo real informado. Use o sinal − para saldo negativo.'
                         : 'Cria o lançamento de saldo inicial com o valor informado.'
                 }}
             </template>
@@ -124,8 +132,14 @@ function submit() {
         <p v-for="message in otherErrors" :key="message" role="alert" class="text-sm text-negative">{{ message }}</p>
 
         <div class="flex flex-col gap-2">
-            <button type="submit" :disabled="form.processing" class="btn btn-action w-full">
-                Registrar {{ balanceOperations[form.operation].toLowerCase() }}
+            <button
+                type="submit"
+                :disabled="form.processing"
+                :aria-busy="form.processing || undefined"
+                class="btn btn-action w-full"
+            >
+                <LoadingSpinner v-if="form.processing" />
+                {{ form.processing ? 'Registrando…' : `Registrar ${balanceOperations[form.operation].toLowerCase()}` }}
             </button>
             <button type="button" class="btn btn-control w-full" @click="emit('cancel')">Voltar</button>
         </div>

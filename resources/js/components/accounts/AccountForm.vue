@@ -2,8 +2,11 @@
 import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
+import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import { diffFields, type Account, type Institution } from '@/lib/catalog';
 import { accountKinds } from '@/lib/labels';
+import { formatAlphaCodeMask } from '@/lib/masks';
+import { notify } from '@/lib/toast';
 
 const props = defineProps<{
     account?: Account | null;
@@ -31,6 +34,13 @@ const otherErrors = computed(() =>
         .map(([, message]) => message),
 );
 
+function onCurrencyInput(event: Event) {
+    const el = event.target as HTMLInputElement;
+    const masked = formatAlphaCodeMask(el.value, 3);
+    form.currency = masked;
+    if (el.value !== masked) el.value = masked;
+}
+
 function submit() {
     const payload = {
         name: form.name.trim(),
@@ -38,7 +48,6 @@ function submit() {
         currency: form.currency.trim().toUpperCase(),
         notes: form.notes.trim() || null,
     };
-    const options = { preserveScroll: true, onSuccess: () => emit('saved') };
 
     if (props.account) {
         const original = {
@@ -52,12 +61,24 @@ function submit() {
             emit('saved');
             return;
         }
-        form.transform(() => changes).patch(`/accounts/${props.account.id}`, options);
+        form.transform(() => changes).patch(`/accounts/${props.account.id}`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                notify('Conta atualizada');
+                emit('saved');
+            },
+        });
     } else {
         form.transform(() => ({
             institution_id: Number(form.institution_id),
             ...payload,
-        })).post('/accounts', options);
+        })).post('/accounts', {
+            preserveScroll: true,
+            onSuccess: () => {
+                notify('Conta criada');
+                emit('saved');
+            },
+        });
     }
 }
 
@@ -66,7 +87,10 @@ function remove() {
     deleting.value = true;
     router.delete(`/accounts/${props.account.id}`, {
         preserveScroll: true,
-        onSuccess: () => emit('saved'),
+        onSuccess: () => {
+            notify('Conta excluída', 'info');
+            emit('saved');
+        },
         onFinish: () => {
             deleting.value = false;
         },
@@ -111,13 +135,15 @@ function remove() {
             <label>
                 Moeda
                 <input
-                    v-model="form.currency"
+                    :value="form.currency"
                     class="field uppercase"
                     required
                     minlength="3"
                     maxlength="3"
                     placeholder="BRL"
+                    autocomplete="off"
                     :aria-invalid="!!form.errors.currency"
+                    @input="onCurrencyInput"
                 />
                 <span v-if="form.errors.currency" role="alert" class="text-sm text-negative">{{
                     form.errors.currency
@@ -141,8 +167,22 @@ function remove() {
         <p v-for="message in otherErrors" :key="message" role="alert" class="text-sm text-negative">{{ message }}</p>
 
         <div class="flex flex-col gap-2">
-            <button type="submit" :disabled="form.processing" class="btn btn-action w-full">
-                {{ account ? 'Salvar alterações' : 'Criar conta' }}
+            <button
+                type="submit"
+                :disabled="form.processing"
+                :aria-busy="form.processing || undefined"
+                class="btn btn-action w-full"
+            >
+                <LoadingSpinner v-if="form.processing" />
+                {{
+                    form.processing
+                        ? account
+                            ? 'Salvando…'
+                            : 'Criando…'
+                        : account
+                          ? 'Salvar alterações'
+                          : 'Criar conta'
+                }}
             </button>
             <button type="button" class="btn btn-control w-full" @click="emit('cancel')">Cancelar</button>
         </div>
@@ -155,8 +195,15 @@ function remove() {
                 preservado.
             </p>
             <div class="flex flex-wrap gap-2">
-                <button type="button" :disabled="deleting" class="btn btn-action min-h-11" @click="remove">
-                    Confirmar exclusão
+                <button
+                    type="button"
+                    :disabled="deleting"
+                    :aria-busy="deleting || undefined"
+                    class="btn btn-action min-h-11"
+                    @click="remove"
+                >
+                    <LoadingSpinner v-if="deleting" />
+                    {{ deleting ? 'Excluindo…' : 'Confirmar exclusão' }}
                 </button>
                 <button type="button" class="btn btn-control min-h-11" @click="confirmingDelete = false">
                     Cancelar

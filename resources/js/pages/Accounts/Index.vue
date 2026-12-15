@@ -173,7 +173,7 @@ function isForeignCurrency(currency: string): boolean {
                     >
                         <button
                             type="button"
-                            class="flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left transition-opacity duration-[180ms] hover:opacity-75"
+                            class="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl px-1 py-1 text-left transition-[opacity,transform,background-color] duration-[160ms] hover:bg-row-hover active:scale-[0.99] motion-reduce:transform-none"
                             :aria-label="`Editar instituição ${group.institution.name}`"
                             aria-haspopup="dialog"
                             @click="openEditInstitution(group.institution, group.accounts.length)"
@@ -192,7 +192,7 @@ function isForeignCurrency(currency: string): boolean {
 
                         <button
                             type="button"
-                            class="grid size-11 shrink-0 place-items-center rounded-full bg-control text-ink transition-opacity duration-[180ms] hover:opacity-75"
+                            class="grid size-11 shrink-0 place-items-center rounded-full bg-control text-ink transition-[opacity,transform] duration-[160ms] hover:opacity-80 active:scale-[0.95] motion-reduce:transform-none"
                             :aria-label="`Adicionar conta em ${group.institution.name}`"
                             title="Adicionar conta"
                             aria-haspopup="dialog"

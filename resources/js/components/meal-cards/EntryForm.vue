@@ -2,8 +2,11 @@
 import { useForm } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
-import { formatBRL, parseDecimalBR } from '@/lib/format';
+import LoadingSpinner from '@/components/LoadingSpinner.vue';
+import MoneyInput from '@/components/MoneyInput.vue';
+import { formatBRL } from '@/lib/format';
 import { money, valuesHidden } from '@/lib/privacy';
+import { notify } from '@/lib/toast';
 import { categories, entryKinds, type Entry } from './types';
 
 const props = defineProps<{ cardId: number; today: string; operation: Entry['kind']; original: Entry | null }>();
@@ -19,16 +22,26 @@ const form = useForm({
 
 const amountLabel = computed(() => (props.operation === 'adjustment' ? 'Saldo real de hoje (R$)' : 'Valor (R$)'));
 
+const toastByOperation: Record<Entry['kind'], string> = {
+    expense: 'Gasto registrado',
+    recharge: 'Recarga registrada',
+    refund: 'Estorno registrado',
+    adjustment: 'Saldo ajustado',
+};
+
 function submit() {
     form.transform((data) => ({
         ...data,
         operation: props.operation,
-        amount: parseDecimalBR(data.amount),
+        amount: data.amount === '' ? null : data.amount,
         reverses_id: props.original?.id ?? null,
         notes: data.notes.trim() || null,
     })).post(`/meal-cards/${props.cardId}/entries`, {
         preserveScroll: true,
-        onSuccess: () => emit('saved'),
+        onSuccess: () => {
+            notify(toastByOperation[props.operation]);
+            emit('saved');
+        },
     });
 }
 </script>
@@ -40,20 +53,28 @@ function submit() {
         </p>
         <label v-if="operation !== 'refund'" class="grid gap-1.5 text-sm">
             {{ amountLabel }}
-            <input
+            <MoneyInput
                 v-model="form.amount"
-                :type="valuesHidden ? 'password' : 'text'"
-                inputmode="decimal"
-                autocomplete="off"
-                placeholder="0,00"
-                class="field min-h-11"
+                :masked="valuesHidden"
+                class="min-h-11 w-full"
                 required
+                :aria-invalid="!!form.errors.amount"
             />
+            <span v-if="form.errors.amount" role="alert" class="text-sm text-negative">{{ form.errors.amount }}</span>
         </label>
         <template v-if="operation === 'expense'">
             <label class="grid gap-1.5 text-sm">
                 Estabelecimento
-                <input v-model="form.merchant" class="field min-h-11" maxlength="120" required />
+                <input
+                    v-model="form.merchant"
+                    class="field min-h-11"
+                    maxlength="120"
+                    required
+                    :aria-invalid="!!form.errors.merchant"
+                />
+                <span v-if="form.errors.merchant" role="alert" class="text-sm text-negative">{{
+                    form.errors.merchant
+                }}</span>
             </label>
             <label class="grid gap-1.5 text-sm">
                 Categoria
@@ -71,18 +92,32 @@ function submit() {
                 :max="today"
                 class="field min-h-11"
                 required
+                :aria-invalid="!!form.errors.on_date"
             />
+            <span v-if="form.errors.on_date" role="alert" class="text-sm text-negative">{{ form.errors.on_date }}</span>
         </label>
         <label class="grid gap-1.5 text-sm">
             Nota (opcional)
             <textarea v-model="form.notes" class="field min-h-11" maxlength="2000" rows="2" />
         </label>
         <ul v-if="form.hasErrors" role="alert" class="grid gap-1 text-sm text-negative">
-            <li v-for="(message, field) in form.errors" :key="field">{{ message }}</li>
+            <li
+                v-for="(message, field) in form.errors"
+                :key="field"
+                :class="{ hidden: ['amount', 'merchant', 'on_date'].includes(field) }"
+            >
+                {{ message }}
+            </li>
         </ul>
         <div class="flex flex-wrap gap-2">
-            <button type="submit" :disabled="form.processing" class="btn btn-action min-h-11">
-                Salvar {{ entryKinds[operation].toLowerCase() }}
+            <button
+                type="submit"
+                :disabled="form.processing"
+                :aria-busy="form.processing || undefined"
+                class="btn btn-action min-h-11"
+            >
+                <LoadingSpinner v-if="form.processing" />
+                {{ form.processing ? 'Salvando…' : `Salvar ${entryKinds[operation].toLowerCase()}` }}
             </button>
             <button type="button" class="btn btn-control min-h-11" @click="emit('cancel')">Cancelar</button>
         </div>

@@ -2,8 +2,11 @@
 import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
+import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import { diffFields, type Institution } from '@/lib/catalog';
 import { institutionKinds } from '@/lib/labels';
+import { formatAlphaCodeMask } from '@/lib/masks';
+import { notify } from '@/lib/toast';
 
 const props = defineProps<{
     institution?: Institution | null;
@@ -38,9 +41,15 @@ function normalized() {
     };
 }
 
+function onCountryInput(event: Event) {
+    const el = event.target as HTMLInputElement;
+    const masked = formatAlphaCodeMask(el.value, 2);
+    form.country = masked;
+    if (el.value !== masked) el.value = masked;
+}
+
 function submit() {
     const payload = normalized();
-    const options = { preserveScroll: true, onSuccess: () => emit('saved') };
 
     if (props.institution) {
         const original = {
@@ -54,9 +63,21 @@ function submit() {
             emit('saved');
             return;
         }
-        form.transform(() => changes).patch(`/institutions/${props.institution.id}`, options);
+        form.transform(() => changes).patch(`/institutions/${props.institution.id}`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                notify('Instituição atualizada');
+                emit('saved');
+            },
+        });
     } else {
-        form.transform(() => payload).post('/institutions', options);
+        form.transform(() => payload).post('/institutions', {
+            preserveScroll: true,
+            onSuccess: () => {
+                notify('Instituição criada');
+                emit('saved');
+            },
+        });
     }
 }
 
@@ -65,7 +86,10 @@ function remove() {
     deleting.value = true;
     router.delete(`/institutions/${props.institution.id}`, {
         preserveScroll: true,
-        onSuccess: () => emit('saved'),
+        onSuccess: () => {
+            notify('Instituição excluída', 'info');
+            emit('saved');
+        },
         onFinish: () => {
             deleting.value = false;
         },
@@ -100,13 +124,15 @@ function remove() {
             <label>
                 País
                 <input
-                    v-model="form.country"
+                    :value="form.country"
                     class="field uppercase"
                     required
                     minlength="2"
                     maxlength="2"
                     placeholder="BR"
+                    autocomplete="off"
                     :aria-invalid="!!form.errors.country"
+                    @input="onCountryInput"
                 />
                 <span v-if="form.errors.country" role="alert" class="text-sm text-negative">{{
                     form.errors.country
@@ -130,8 +156,22 @@ function remove() {
         <p v-for="message in otherErrors" :key="message" role="alert" class="text-sm text-negative">{{ message }}</p>
 
         <div class="flex flex-col gap-2">
-            <button type="submit" :disabled="form.processing" class="btn btn-action w-full">
-                {{ institution ? 'Salvar alterações' : 'Criar instituição' }}
+            <button
+                type="submit"
+                :disabled="form.processing"
+                :aria-busy="form.processing || undefined"
+                class="btn btn-action w-full"
+            >
+                <LoadingSpinner v-if="form.processing" />
+                {{
+                    form.processing
+                        ? institution
+                            ? 'Salvando…'
+                            : 'Criando…'
+                        : institution
+                          ? 'Salvar alterações'
+                          : 'Criar instituição'
+                }}
             </button>
             <button type="button" class="btn btn-control w-full" @click="emit('cancel')">Cancelar</button>
         </div>
@@ -150,8 +190,15 @@ function remove() {
                 </span>
             </p>
             <div class="flex flex-wrap gap-2">
-                <button type="button" :disabled="deleting" class="btn btn-action min-h-11" @click="remove">
-                    Confirmar exclusão
+                <button
+                    type="button"
+                    :disabled="deleting"
+                    :aria-busy="deleting || undefined"
+                    class="btn btn-action min-h-11"
+                    @click="remove"
+                >
+                    <LoadingSpinner v-if="deleting" />
+                    {{ deleting ? 'Excluindo…' : 'Confirmar exclusão' }}
                 </button>
                 <button type="button" class="btn btn-control min-h-11" @click="confirmingDelete = false">
                     Cancelar

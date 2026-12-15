@@ -2,9 +2,12 @@
 import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
+import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import { diffFields, type Asset } from '@/lib/catalog';
 import { assetClasses, priceSources } from '@/lib/labels';
+import { formatAlphaCodeMask, formatTickerMask } from '@/lib/masks';
 import { valuesHidden } from '@/lib/privacy';
+import { notify } from '@/lib/toast';
 
 const props = defineProps<{
     asset?: Asset | null;
@@ -32,6 +35,20 @@ const otherErrors = computed(() =>
         .map(([, message]) => message),
 );
 
+function onSymbolInput(event: Event) {
+    const el = event.target as HTMLInputElement;
+    const masked = formatTickerMask(el.value, 40);
+    form.symbol = masked;
+    if (el.value !== masked) el.value = masked;
+}
+
+function onCurrencyInput(event: Event) {
+    const el = event.target as HTMLInputElement;
+    const masked = formatAlphaCodeMask(el.value, 3);
+    form.currency = masked;
+    if (el.value !== masked) el.value = masked;
+}
+
 function normalized() {
     return {
         symbol: form.symbol.trim().toUpperCase(),
@@ -46,7 +63,6 @@ function normalized() {
 
 function submit() {
     const payload = normalized();
-    const options = { preserveScroll: true, onSuccess: () => emit('saved') };
 
     if (props.asset) {
         const original = {
@@ -63,9 +79,21 @@ function submit() {
             emit('saved');
             return;
         }
-        form.transform(() => changes).patch(`/assets/${props.asset.id}`, options);
+        form.transform(() => changes).patch(`/assets/${props.asset.id}`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                notify('Ativo atualizado');
+                emit('saved');
+            },
+        });
     } else {
-        form.transform(() => payload).post('/assets', options);
+        form.transform(() => payload).post('/assets', {
+            preserveScroll: true,
+            onSuccess: () => {
+                notify('Ativo criado');
+                emit('saved');
+            },
+        });
     }
 }
 
@@ -74,7 +102,10 @@ function remove() {
     deleting.value = true;
     router.delete(`/assets/${props.asset.id}`, {
         preserveScroll: true,
-        onSuccess: () => emit('saved'),
+        onSuccess: () => {
+            notify('Ativo excluído', 'info');
+            emit('saved');
+        },
         onFinish: () => {
             deleting.value = false;
         },
@@ -96,12 +127,14 @@ function remove() {
             <label>
                 Código (ticker)
                 <input
-                    v-model="form.symbol"
+                    :value="form.symbol"
                     class="field uppercase"
                     required
                     maxlength="40"
                     placeholder="Ex.: ITSA4, HGLG11, BTC"
+                    autocomplete="off"
                     :aria-invalid="!!form.errors.symbol"
+                    @input="onSymbolInput"
                 />
                 <span v-if="form.errors.symbol" role="alert" class="text-sm text-negative">{{
                     form.errors.symbol
@@ -111,13 +144,15 @@ function remove() {
             <label>
                 Moeda
                 <input
-                    v-model="form.currency"
+                    :value="form.currency"
                     class="field uppercase"
                     required
                     minlength="3"
                     maxlength="3"
                     placeholder="BRL"
+                    autocomplete="off"
                     :aria-invalid="!!form.errors.currency"
+                    @input="onCurrencyInput"
                 />
                 <span v-if="form.errors.currency" role="alert" class="text-sm text-negative">{{
                     form.errors.currency
@@ -178,8 +213,14 @@ function remove() {
         <p v-for="message in otherErrors" :key="message" role="alert" class="text-sm text-negative">{{ message }}</p>
 
         <div class="flex flex-col gap-2">
-            <button type="submit" :disabled="form.processing" class="btn btn-action w-full">
-                {{ asset ? 'Salvar alterações' : 'Criar ativo' }}
+            <button
+                type="submit"
+                :disabled="form.processing"
+                :aria-busy="form.processing || undefined"
+                class="btn btn-action w-full"
+            >
+                <LoadingSpinner v-if="form.processing" />
+                {{ form.processing ? (asset ? 'Salvando…' : 'Criando…') : asset ? 'Salvar alterações' : 'Criar ativo' }}
             </button>
             <button type="button" class="btn btn-control w-full" @click="emit('cancel')">Cancelar</button>
         </div>
@@ -189,8 +230,15 @@ function remove() {
         <template v-if="confirmingDelete">
             <p class="mb-3 text-sm text-ink">Excluir <strong>{{ asset.symbol }}</strong>?</p>
             <div class="flex flex-wrap gap-2">
-                <button type="button" :disabled="deleting" class="btn btn-action min-h-11" @click="remove">
-                    Confirmar exclusão
+                <button
+                    type="button"
+                    :disabled="deleting"
+                    :aria-busy="deleting || undefined"
+                    class="btn btn-action min-h-11"
+                    @click="remove"
+                >
+                    <LoadingSpinner v-if="deleting" />
+                    {{ deleting ? 'Excluindo…' : 'Confirmar exclusão' }}
                 </button>
                 <button type="button" class="btn btn-control min-h-11" @click="confirmingDelete = false">
                     Cancelar

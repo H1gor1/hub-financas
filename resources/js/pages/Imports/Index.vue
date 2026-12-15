@@ -2,6 +2,7 @@
 import { Form, Link } from '@inertiajs/vue3';
 import { ref } from 'vue';
 
+import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { formatDate } from '@/lib/format';
 import { importKinds, importStatuses } from '@/lib/labels';
@@ -50,7 +51,15 @@ const input = 'field';
                 <input type="file" name="file" accept=".xlsx,.xls" :class="input" />
             </label>
             <p class="text-xs text-secondary">Nada é gravado agora: primeiro você vê a prévia e confirma.</p>
-            <button type="submit" :disabled="processing" class="self-start btn btn-action">Ver prévia</button>
+            <button
+                type="submit"
+                :disabled="processing"
+                :aria-busy="processing || undefined"
+                class="btn btn-action min-h-11 self-start"
+            >
+                <LoadingSpinner v-if="processing" />
+                {{ processing ? 'Lendo planilha…' : 'Ver prévia' }}
+            </button>
             <p v-for="(message, field) in errors" :key="field" class="text-xs text-negative">{{ message }}</p>
         </Form>
 

@@ -5,8 +5,10 @@ import { amount, relativeDate, transactionLabels, type Entry, type Options } fro
 import { formatDate, formatSigned, formatQuantity, formatBRL } from '@/lib/format';
 import { MASKED_QUANTITY, money, valuesHidden } from '@/lib/privacy';
 import Initials from './Initials.vue';
+import LoadingSpinner from './LoadingSpinner.vue';
 import PanelDialog from './PanelDialog.vue';
 import TransactionForm from './TransactionForm.vue';
+import { notify } from '@/lib/toast';
 
 const props = defineProps<Options & { transactions: Entry[]; filters?: boolean }>();
 const filter = ref('Todas');
@@ -24,6 +26,7 @@ type Row = (typeof entries.value)[number];
 const selected = ref<Row>();
 const editing = ref<Entry>();
 const removing = ref(false);
+const deleting = ref(false);
 const visible = computed(() =>
     entries.value.filter((row) => {
         if (filter.value === 'Entradas' && !(Number(row.value) > 0)) return false;
@@ -40,10 +43,15 @@ function display(row: Row) {
     return '—';
 }
 function remove(row: Row) {
+    deleting.value = true;
     router.delete(`/transactions/${row.entry.id}`, {
         preserveScroll: true,
         onSuccess: () => {
+            notify('Transação excluída', 'info');
             selected.value = undefined;
+        },
+        onFinish: () => {
+            deleting.value = false;
         },
     });
 }
@@ -127,12 +135,20 @@ function remove(row: Row) {
         <div v-if="!valuesHidden" class="mt-7 flex flex-wrap gap-3">
             <template v-if="removing"
                 ><p class="w-full">Excluir esta transação?</p>
-                <button class="btn btn-action" @click="remove(selected)">Confirmar exclusão</button>
-                <button class="btn btn-control" @click="removing = false">Cancelar</button></template
+                <button
+                    class="btn btn-action min-h-11"
+                    :disabled="deleting"
+                    :aria-busy="deleting || undefined"
+                    @click="remove(selected)"
+                >
+                    <LoadingSpinner v-if="deleting" />
+                    {{ deleting ? 'Excluindo…' : 'Confirmar exclusão' }}
+                </button>
+                <button class="btn btn-control min-h-11" @click="removing = false">Cancelar</button></template
             >
             <template v-else
                 ><button
-                    class="btn btn-action"
+                    class="btn btn-action min-h-11"
                     @click="
                         editing = selected.entry;
                         selected = undefined;
@@ -140,7 +156,7 @@ function remove(row: Row) {
                 >
                     Editar
                 </button>
-                <button class="btn btn-control" @click="removing = true">Excluir</button></template
+                <button class="btn btn-control min-h-11" @click="removing = true">Excluir</button></template
             >
         </div>
     </PanelDialog>

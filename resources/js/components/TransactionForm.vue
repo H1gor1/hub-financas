@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { Link, useForm } from '@inertiajs/vue3';
 import { computed } from 'vue';
-import { decimalInput, fieldLabels, numericFields, transactionFields } from '@/lib/transaction-form';
+
+import DecimalInput from '@/components/DecimalInput.vue';
+import LoadingSpinner from '@/components/LoadingSpinner.vue';
+import MoneyInput from '@/components/MoneyInput.vue';
 import type { Entry, Options } from '@/lib/dashboard';
 import { investmentKinds, transactionKinds } from '@/lib/labels';
 import { valuesHidden } from '@/lib/privacy';
+import { notify } from '@/lib/toast';
+import { canonicalInput, fieldLabels, numericFields, transactionFields } from '@/lib/transaction-form';
 import PanelDialog from './PanelDialog.vue';
 
 const props = defineProps<Options & { entry?: Entry }>();
@@ -17,30 +22,51 @@ const form = useForm({
     asset_id: entry?.asset_id ?? '',
     trade_date: entry?.trade_date ?? props.today,
     notes: entry?.notes ?? '',
-    gross_amount: decimalInput(entry?.gross_amount),
-    quantity: decimalInput(entry?.quantity),
-    unit_price: decimalInput(entry?.unit_price),
-    fees: decimalInput(entry?.fees ?? '0'),
-    ratio: decimalInput(entry?.ratio),
+    gross_amount: canonicalInput(entry?.gross_amount),
+    quantity: canonicalInput(entry?.quantity),
+    unit_price: canonicalInput(entry?.unit_price),
+    fees: canonicalInput(entry?.fees ?? '0'),
+    ratio: canonicalInput(entry?.ratio),
 });
 const cashOnly = computed(() => ['contribution', 'withdrawal', 'balance_adjustment'].includes(form.kind));
 const requiredAsset = computed(() =>
     ['buy', 'sell', 'split', 'reverse_split', 'bonus', 'position_adjustment'].includes(form.kind),
 );
 const inputs = computed(() => numericFields(form, entry));
+const otherErrors = computed(() =>
+    Object.entries(form.errors)
+        .filter(([key]) => !inputs.value.includes(key as (typeof inputs.value)[number]))
+        .map(([, message]) => message),
+);
+
+function isMoneyField(key: (typeof inputs.value)[number]): boolean {
+    return key === 'gross_amount' || key === 'unit_price' || key === 'fees';
+}
+
 function save() {
-    const fields = transactionFields(form, entry);
-    const options = { preserveScroll: true, onSuccess: () => emit('close') };
+    const fields = transactionFields(form, entry, { canonical: true });
     if (entry) {
         if (!Object.keys(fields).length) return emit('close');
-        form.transform(() => fields).patch(`/transactions/${entry.id}`, options);
+        form.transform(() => fields).patch(`/transactions/${entry.id}`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                notify('Transação atualizada');
+                emit('close');
+            },
+        });
     } else {
         form.transform(() => ({
             ...fields,
             account_id: form.account_id,
             kind: form.kind,
             asset_id: cashOnly.value ? null : form.asset_id || null,
-        })).post('/transactions', options);
+        })).post('/transactions', {
+            preserveScroll: true,
+            onSuccess: () => {
+                notify('Transação registrada');
+                emit('close');
+            },
+        });
     }
 }
 </script>
@@ -71,13 +97,22 @@ function save() {
             <label>Data<input v-model="form.trade_date" type="date" required class="field" /></label>
             <label v-for="key in inputs" :key="key">
                 {{ fieldLabels[key] }}
-                <input
+                <MoneyInput
+                    v-if="isMoneyField(key)"
                     v-model="form[key]"
-                    inputmode="decimal"
-                    class="field"
+                    :allow-negative="key === 'gross_amount' && form.kind === 'balance_adjustment'"
                     :required="key !== 'fees' && !(key === 'unit_price' && form.kind === 'bonus')"
-                    :placeholder="key === 'gross_amount' ? '0,00' : undefined"
+                    :aria-invalid="!!form.errors[key]"
                 />
+                <DecimalInput
+                    v-else
+                    v-model="form[key]"
+                    :max-decimals="key === 'ratio' ? 6 : 8"
+                    :placeholder="key === 'ratio' ? '2' : '0'"
+                    required
+                    :aria-invalid="!!form.errors[key]"
+                />
+                <span v-if="form.errors[key]" role="alert" class="text-sm text-negative">{{ form.errors[key] }}</span>
             </label>
             <label
                 >Descrição opcional<input
@@ -86,8 +121,16 @@ function save() {
                     class="field"
                     placeholder="Como identificar esta transação?"
             /></label>
-            <p v-for="(error, key) in form.errors" :key="key" class="text-sm text-negative" role="alert">{{ error }}</p>
-            <button type="submit" :disabled="form.processing" class="btn btn-action">Salvar transação</button>
+            <p v-for="error in otherErrors" :key="error" class="text-sm text-negative" role="alert">{{ error }}</p>
+            <button
+                type="submit"
+                :disabled="form.processing"
+                :aria-busy="form.processing || undefined"
+                class="btn btn-action"
+            >
+                <LoadingSpinner v-if="form.processing" />
+                {{ form.processing ? 'Salvando…' : 'Salvar transação' }}
+            </button>
         </form>
     </PanelDialog>
 </template>
