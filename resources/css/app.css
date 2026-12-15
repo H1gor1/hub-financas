@@ -188,13 +188,20 @@ body {
         font-size: 14px;
         font-weight: 510;
         white-space: nowrap;
-        transition: opacity 180ms ease;
+        transition:
+            opacity 160ms ease,
+            transform 120ms ease,
+            background-color 160ms ease;
     }
     .btn:hover:not(:disabled) {
-        opacity: 0.75;
+        opacity: 0.78;
+    }
+    .btn:active:not(:disabled) {
+        transform: scale(0.97);
+        opacity: 0.88;
     }
     .btn:disabled {
-        opacity: 0.4;
+        opacity: 0.45;
         cursor: not-allowed;
     }
     .btn-action {
@@ -209,12 +216,20 @@ body {
     /* Linha de lista (§4): sem cartão, separada por traço de 1 px. */
     .row {
         border-bottom: 1px solid var(--divider);
+        transition:
+            background-color 140ms ease,
+            transform 120ms ease;
     }
     .row:last-child {
         border-bottom: 0;
     }
     .row:hover {
         background: var(--row-hover);
+    }
+    button.row:active,
+    a.row:active {
+        background: var(--control);
+        transform: scale(0.994);
     }
 
     /* Página interna: coluna central alinhada à marca (§3). */
@@ -264,7 +279,10 @@ select {
     justify-content: center;
     height: 49px;
     border-radius: 99px;
-    transition: opacity 180ms ease;
+    transition:
+        opacity 160ms ease,
+        transform 120ms ease,
+        background-color 160ms ease;
 }
 .primary-action {
     gap: 9px;
@@ -290,7 +308,14 @@ select {
 .more:hover,
 .close:hover,
 .periods button:hover {
-    opacity: 0.75;
+    opacity: 0.78;
+}
+.primary-action:active:not(:disabled),
+.more:active:not(:disabled),
+.close:active:not(:disabled),
+.periods button:active:not(:disabled) {
+    transform: scale(0.96);
+    opacity: 0.9;
 }
 .overview-lists {
     display: grid;
@@ -391,9 +416,75 @@ select {
     background: var(--dialog);
     color: var(--ink);
     overscroll-behavior: contain;
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+    transition:
+        opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+        transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+        overlay 180ms allow-discrete,
+        display 180ms allow-discrete;
+}
+.panel[open] {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+}
+@starting-style {
+    .panel[open] {
+        opacity: 0;
+        transform: translateY(10px) scale(0.98);
+    }
 }
 .panel::backdrop {
+    background: transparent;
+    transition:
+        background-color 180ms ease,
+        overlay 180ms allow-discrete,
+        display 180ms allow-discrete;
+}
+.panel[open]::backdrop {
     background: var(--backdrop);
+}
+@starting-style {
+    .panel[open]::backdrop {
+        background: transparent;
+    }
+}
+.toast-enter-active,
+.toast-leave-active {
+    transition:
+        opacity 180ms ease,
+        transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.toast-enter-from,
+.toast-leave-to {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+}
+#nprogress .bar {
+    height: 3px !important;
+}
+@media (prefers-reduced-motion: reduce) {
+    .btn,
+    .row,
+    .primary-action,
+    .more,
+    .close,
+    .panel,
+    .panel::backdrop,
+    .toast-enter-active,
+    .toast-leave-active {
+        transition: none !important;
+        transform: none !important;
+    }
+    .btn:active:not(:disabled),
+    button.row:active,
+    a.row:active,
+    .primary-action:active:not(:disabled),
+    .more:active:not(:disabled),
+    .close:active:not(:disabled),
+    .periods button:active:not(:disabled) {
+        transform: none !important;
+    }
 }
 html:has(dialog[open]) {
     overflow: hidden;

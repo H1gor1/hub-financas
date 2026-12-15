@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // Moldura de todas as páginas (docs/design.md §3–§5): topo preto de borda a borda nos dois temas,
 // conteúdo em `min(87%, 1220px)` sobre o fundo do tema.
-import { Link, usePage } from '@inertiajs/vue3';
-import { computed } from 'vue';
+import { Link, router, usePage } from '@inertiajs/vue3';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 import BrandMark from '@/components/BrandMark.vue';
-import PrivacyToggle from '@/components/PrivacyToggle.vue';
 import MoreMenu from '@/components/MoreMenu.vue';
+import PrivacyToggle from '@/components/PrivacyToggle.vue';
+import ToastHost from '@/components/ToastHost.vue';
 import { theme, toggleTheme } from '@/lib/theme';
 
 defineProps<{ title: string }>();
@@ -22,6 +23,22 @@ const page = usePage();
 const isActive = (href: string) =>
     page.url === href || page.url.startsWith(`${href}/`) || page.url.startsWith(`${href}?`);
 const dark = computed(() => theme.value === 'dark');
+
+const navigating = ref(false);
+let stopStart: (() => void) | undefined;
+let stopFinish: (() => void) | undefined;
+onMounted(() => {
+    stopStart = router.on('start', () => {
+        navigating.value = true;
+    });
+    stopFinish = router.on('finish', () => {
+        navigating.value = false;
+    });
+});
+onBeforeUnmount(() => {
+    stopStart?.();
+    stopFinish?.();
+});
 </script>
 
 <template>
@@ -49,7 +66,7 @@ const dark = computed(() => theme.value === 'dark');
                         :href="link.href"
                         :aria-label="link.label"
                         :aria-current="isActive(link.href) ? 'page' : undefined"
-                        class="flex h-[41px] shrink-0 items-center rounded-[99px] px-[19px] text-[15px] font-[510] transition-opacity duration-[180ms] hover:opacity-75 max-[1000px]:text-[14px] max-[1000px]:px-3 max-[440px]:px-[6px] max-[440px]:text-[13px] max-[360px]:px-[3px] max-[360px]:text-[12px]"
+                        class="flex h-[41px] shrink-0 items-center rounded-[99px] px-[19px] text-[15px] font-[510] transition-[opacity,transform,background-color] duration-[160ms] hover:opacity-80 active:scale-[0.97] max-[1000px]:px-3 max-[1000px]:text-[14px] max-[440px]:px-[6px] max-[440px]:text-[13px] max-[360px]:px-[3px] max-[360px]:text-[12px]"
                         :class="isActive(link.href) ? 'bg-hero-control text-hero-text' : 'text-hero-nav'"
                     >
                         <template v-if="link.short"
@@ -64,7 +81,7 @@ const dark = computed(() => theme.value === 'dark');
                     <PrivacyToggle v-if="!$slots.summary" class="bg-hero-control" />
                     <button
                         type="button"
-                        class="grid size-11 place-items-center rounded-full bg-hero-control text-hero-text transition-opacity duration-[180ms] hover:opacity-75 max-[800px]:size-[38px]"
+                        class="grid size-11 place-items-center rounded-full bg-hero-control text-hero-text transition-[opacity,transform] duration-[160ms] hover:opacity-80 active:scale-[0.95] max-[800px]:size-[38px]"
                         aria-label="Modo escuro"
                         :aria-pressed="dark"
                         title="Modo escuro"
@@ -112,12 +129,18 @@ const dark = computed(() => theme.value === 'dark');
             </div>
         </header>
 
-        <main class="container-page flex-1 py-12 max-[800px]:py-8">
+        <main
+            class="container-page flex-1 py-12 transition-opacity duration-150 max-[800px]:py-8"
+            :class="{ 'opacity-80': navigating }"
+            :aria-busy="navigating || undefined"
+        >
             <slot />
         </main>
 
         <footer class="container-page pb-8 text-[14px] text-footer">
             Patrimônio · uso pessoal. Nada aqui é recomendação de investimento.
         </footer>
+
+        <ToastHost />
     </div>
 </template>

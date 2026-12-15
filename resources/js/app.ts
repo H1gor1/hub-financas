@@ -7,7 +7,10 @@ import { followSystemTheme } from './lib/theme';
 // no Rust abre `resources/js/pages/Portfolio/Index.vue` (como o `Inertia::render` do Laravel PHP).
 void createInertiaApp({
     progress: {
+        delay: 100,
         color: '#696BFF',
+        includeCSS: true,
+        showSpinner: false,
     },
 });
 
