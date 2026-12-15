@@ -113,6 +113,14 @@ function remove(row: Row) {
                 ><dt>Preço unitário</dt>
                 <dd>{{ money(formatBRL(selected.entry.unit_price)) }}</dd></template
             >
+            <template v-if="Number(selected.entry.fees) > 0">
+                <dt>Custos</dt>
+                <dd>{{ money(formatBRL(selected.entry.fees)) }}</dd>
+            </template>
+            <template v-if="selected.entry.ratio != null">
+                <dt>Fator</dt>
+                <dd>{{ valuesHidden ? MASKED_QUANTITY : formatQuantity(selected.entry.ratio) }}</dd>
+            </template>
             <dt>Valor</dt>
             <dd>{{ display(selected) }}</dd>
         </dl>

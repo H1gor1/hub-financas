@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Link, useForm } from '@inertiajs/vue3';
 import { computed } from 'vue';
-import { parseDecimalBR } from '@/components/grid/columns';
+import { decimalInput, fieldLabels, numericFields, transactionFields } from '@/lib/transaction-form';
 import type { Entry, Options } from '@/lib/dashboard';
 import { investmentKinds, transactionKinds } from '@/lib/labels';
 import { valuesHidden } from '@/lib/privacy';
@@ -17,43 +17,23 @@ const form = useForm({
     asset_id: entry?.asset_id ?? '',
     trade_date: entry?.trade_date ?? props.today,
     notes: entry?.notes ?? '',
-    gross_amount: entry?.gross_amount ?? '',
-    quantity: entry?.quantity ?? '',
-    unit_price: entry?.unit_price ?? '',
-    fees: entry?.fees ?? '0',
-    ratio: entry?.ratio ?? '',
+    gross_amount: decimalInput(entry?.gross_amount),
+    quantity: decimalInput(entry?.quantity),
+    unit_price: decimalInput(entry?.unit_price),
+    fees: decimalInput(entry?.fees ?? '0'),
+    ratio: decimalInput(entry?.ratio),
 });
 const cashOnly = computed(() => ['contribution', 'withdrawal', 'balance_adjustment'].includes(form.kind));
-const trade = computed(() => ['buy', 'sell'].includes(form.kind));
-const split = computed(() => ['split', 'reverse_split'].includes(form.kind));
-const position = computed(
-    () =>
-        trade.value ||
-        ['bonus', 'position_adjustment'].includes(form.kind) ||
-        (form.kind === 'initial_balance' && form.asset_id !== ''),
+const requiredAsset = computed(() =>
+    ['buy', 'sell', 'split', 'reverse_split', 'bonus', 'position_adjustment'].includes(form.kind),
 );
-const requiredAsset = computed(
-    () => trade.value || split.value || ['bonus', 'position_adjustment'].includes(form.kind),
-);
-const monetary = computed(() => !position.value && !split.value);
-const initial = { ...form.data() };
+const inputs = computed(() => numericFields(form, entry));
 function save() {
-    const fields: Record<string, string | null> = { trade_date: form.trade_date, notes: form.notes.trim() || null };
-    if (monetary.value) fields.gross_amount = parseDecimalBR(form.gross_amount);
-    if (position.value) {
-        fields.quantity = parseDecimalBR(form.quantity);
-        fields.unit_price = parseDecimalBR(form.unit_price);
-    }
-    if (trade.value) fields.fees = parseDecimalBR(form.fees) ?? '0';
-    if (split.value) fields.ratio = parseDecimalBR(form.ratio);
+    const fields = transactionFields(form, entry);
     const options = { preserveScroll: true, onSuccess: () => emit('close') };
     if (entry) {
-        const changed = Object.fromEntries(
-            Object.entries(fields).filter(
-                ([key]) => form.data()[key as keyof typeof initial] !== initial[key as keyof typeof initial],
-            ),
-        );
-        form.transform(() => changed).patch(`/transactions/${entry.id}`, options);
+        if (!Object.keys(fields).length) return emit('close');
+        form.transform(() => fields).patch(`/transactions/${entry.id}`, options);
     } else {
         form.transform(() => ({
             ...fields,
@@ -89,26 +69,16 @@ function save() {
             >
             <Link v-if="requiredAsset && !assets.length" href="/assets" class="underline">Cadastrar ativo</Link>
             <label>Data<input v-model="form.trade_date" type="date" required class="field" /></label>
-            <label v-if="monetary"
-                >Valor em reais<input
-                    v-model="form.gross_amount"
+            <label v-for="key in inputs" :key="key">
+                {{ fieldLabels[key] }}
+                <input
+                    v-model="form[key]"
                     inputmode="decimal"
-                    required
                     class="field"
-                    placeholder="0,00"
-            /></label>
-            <template v-if="position">
-                <label>Quantidade<input v-model="form.quantity" inputmode="decimal" required class="field" /></label>
-                <label
-                    >Preço unitário em reais<input
-                        v-model="form.unit_price"
-                        inputmode="decimal"
-                        :required="form.kind !== 'bonus'"
-                        class="field"
-                /></label>
-            </template>
-            <label v-if="trade">Custos em reais<input v-model="form.fees" inputmode="decimal" class="field" /></label>
-            <label v-if="split">Fator<input v-model="form.ratio" inputmode="decimal" class="field" required /></label>
+                    :required="key !== 'fees' && !(key === 'unit_price' && form.kind === 'bonus')"
+                    :placeholder="key === 'gross_amount' ? '0,00' : undefined"
+                />
+            </label>
             <label
                 >Descrição opcional<input
                     v-model="form.notes"
