@@ -4,7 +4,8 @@ ALTER ROLE patrimonio_ro SET default_transaction_read_only = on;
 ALTER ROLE patrimonio_ro SET statement_timeout = '5s';
 GRANT USAGE ON SCHEMA public TO patrimonio_ro;
 GRANT SELECT ON public.accounts, public.assets, public.transactions, public.positions_daily,
-    public.market_prices_brl, public.b3_position_snapshots, public.api_quota, public.job_runs
+    public.market_prices_brl, public.b3_position_snapshots, public.api_quota, public.job_runs,
+    public.bank_movements
     TO patrimonio_ro;
 
 DO $$
