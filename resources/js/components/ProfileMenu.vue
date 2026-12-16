@@ -20,6 +20,10 @@ function close(returnFocus = false) {
 function onPointer(event: PointerEvent) {
     if (!root.value?.contains(event.target as Node)) close();
 }
+// Painel de divulgação, não `role=menu`: sem setas, o Tab percorre os links e, ao sair, fecha.
+function onFocusOut(event: FocusEvent) {
+    if (open.value && !root.value?.contains(event.relatedTarget as Node | null)) close();
+}
 function onKey(event: KeyboardEvent) {
     if (event.key === 'Escape') close(true);
 }
@@ -36,12 +40,12 @@ onBeforeUnmount(() => close());
 </script>
 
 <template>
-    <div ref="root" class="relative">
+    <div ref="root" class="relative" @focusout="onFocusOut">
         <button
             ref="trigger"
             type="button"
             class="grid size-11 place-items-center rounded-full bg-hero-control transition-[opacity,transform] duration-[160ms] hover:opacity-80 active:scale-[0.95]"
-            aria-haspopup="menu"
+            aria-controls="profile-menu"
             :aria-expanded="open"
             :aria-label="`Perfil de ${name}`"
             @click="open = !open"
@@ -54,7 +58,7 @@ onBeforeUnmount(() => close());
         </button>
 
         <Transition name="pop">
-            <div v-if="open" role="menu" :aria-label="`Perfil de ${name}`" class="profile-menu">
+            <div v-if="open" id="profile-menu" class="profile-menu">
                 <div class="px-4 pt-4 pb-3">
                     <p class="truncate text-[15px] font-[600]">{{ name }}</p>
                     <p v-if="user?.email" class="truncate text-[13px] text-secondary">{{ user.email }}</p>
@@ -64,7 +68,7 @@ onBeforeUnmount(() => close());
                 </div>
                 <div class="border-t border-divider p-1.5">
                     <template v-if="links">
-                        <a role="menuitem" :href="links.security" class="profile-item">
+                        <a :href="links.security" class="profile-item">
                             <svg
                                 viewBox="0 0 24 24"
                                 class="size-5"
@@ -80,7 +84,7 @@ onBeforeUnmount(() => close());
                             </svg>
                             Segurança e 2FA
                         </a>
-                        <a role="menuitem" :href="links.logout" class="profile-item text-negative">
+                        <a :href="links.logout" class="profile-item text-negative">
                             <svg
                                 viewBox="0 0 24 24"
                                 class="size-5"
