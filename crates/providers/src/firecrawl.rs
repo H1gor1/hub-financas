@@ -5,6 +5,7 @@
 //! `robots.txt`, todos puros e testáveis sem rede.
 
 use std::future::Future;
+use std::net::IpAddr;
 
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -68,9 +69,10 @@ impl<T: Transport> FirecrawlClient<T> {
             .filter_map(|item| {
                 let meta = item.metadata.unwrap_or_default();
                 let url = item.url.or_else(|| text(&meta, "url"))?;
-                Url::parse(&url)
-                    .ok()
-                    .filter(|url| matches!(url.scheme(), "http" | "https"))?;
+                // A busca devolve qualquer link indexado: só segue o que está na internet pública.
+                if !public_web_url(&url) {
+                    return None;
+                }
                 let title = item
                     .title
                     .or_else(|| text(&meta, "title"))
@@ -88,6 +90,9 @@ impl<T: Transport> FirecrawlClient<T> {
     }
 
     pub async fn scrape(&self, url: &str) -> Result<Page, ProviderError> {
+        if !public_web_url(url) {
+            return Err(ProviderError::Url);
+        }
         let body = json!({
             "url": url,
             "formats": [{ "type": "markdown" }],
@@ -119,6 +124,9 @@ impl<T: Transport> FirecrawlClient<T> {
 
     /// `robots.txt` da origem da página: 4xx libera, 2xx é lido, qualquer outra resposta barra.
     pub async fn robots_allow(&self, page: &str) -> Result<bool, ProviderError> {
+        if !public_web_url(page) {
+            return Err(ProviderError::Url);
+        }
         let page = Url::parse(page).map_err(|_| ProviderError::Url)?;
         let robots = page.join("/robots.txt").map_err(|_| ProviderError::Url)?;
         let response = self.transport.send(robots, None).await?;
@@ -148,6 +156,73 @@ impl<T: Transport> FirecrawlClient<T> {
             .pop_if_empty()
             .extend(["v2", action]);
         Ok(url)
+    }
+}
+
+/// Sufixos de nomes que só existem em rede local/privada.
+const LOCAL_SUFFIXES: [&str; 9] = [
+    ".local",
+    ".localhost",
+    ".localdomain",
+    ".internal",
+    ".lan",
+    ".home",
+    ".arpa",
+    ".corp",
+    ".intranet",
+];
+
+/// Endereço que o app aceita buscar (ou pedir ao Firecrawl que busque): `http(s)` na porta padrão,
+/// sem credenciais e com nome de domínio público. IP literal, `localhost` e nomes de rede local
+/// ficam fora, porque o pedido sai da VM ou da rede de casa.
+pub fn public_web_url(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw.trim()) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return false;
+    }
+    let Some(url::Host::Domain(name)) = url.host() else {
+        return false;
+    };
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    name.contains('.')
+        && !LOCAL_SUFFIXES
+            .iter()
+            .any(|suffix| name.ends_with(suffix) || name == suffix[1..])
+}
+
+/// IP roteável na internet: barra rede privada, loopback, link-local (inclui o metadata
+/// 169.254.169.254 da nuvem), CGNAT, multicast, documentação e equivalentes IPv6.
+pub fn public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, c, _] = ip.octets();
+            !(ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                || ip.is_broadcast()
+                || ip.is_documentation()
+                || ip.is_multicast()
+                || a == 0
+                || a >= 240
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 192 && b == 0 && c == 0)
+                || (a == 198 && (b == 18 || b == 19)))
+        }
+        IpAddr::V6(ip) => {
+            if let Some(v4) = ip.to_ipv4_mapped() {
+                return public_ip(IpAddr::V4(v4));
+            }
+            let [first, second, ..] = ip.segments();
+            // Só unicast global (2000::/3), sem documentação, Teredo nem 6to4.
+            (first & 0xe000) == 0x2000 && !(first == 0x2001 && (second == 0x0db8 || second == 0)) && first != 0x2002
+        }
     }
 }
 

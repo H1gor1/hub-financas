@@ -3,6 +3,7 @@
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
+use providers::firecrawl::public_web_url;
 
 use crate::models::{Asset, NewsSource};
 
@@ -21,7 +22,7 @@ pub struct SourceDetails {
 
 pub async fn store(input: ValidRequest<SourceDetails>) -> laravel::Result<Redirect> {
     let (form, _) = input.into_parts();
-    if !public_host(&form.url) {
+    if !public_web_url(&form.url) {
         invalid!(url => "Use o endereço público do site (sem IP nem rede interna).");
     }
     create!(NewsSource {
@@ -37,20 +38,4 @@ pub async fn store(input: ValidRequest<SourceDetails>) -> laravel::Result<Redire
 pub async fn destroy(news_source: NewsSource) -> laravel::Result<Redirect> {
     news_source.delete().await?;
     Ok(Redirect::to("/news"))
-}
-
-/// O Firecrawl roda na rede de casa: nada de IP literal nem nomes locais.
-fn public_host(url: &str) -> bool {
-    let Ok(url) = providers::http::Url::parse(url) else {
-        return false;
-    };
-    let Some(name) = url.host_str().map(str::to_ascii_lowercase) else {
-        return false;
-    };
-    name.contains('.')
-        && !name.starts_with('[')
-        && name.parse::<std::net::IpAddr>().is_err()
-        && !name.ends_with(".local")
-        && !name.ends_with(".internal")
-        && !name.ends_with(".lan")
 }

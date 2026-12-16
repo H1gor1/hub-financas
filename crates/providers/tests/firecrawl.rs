@@ -1,5 +1,7 @@
 use providers::ProviderError;
-use providers::firecrawl::{FirecrawlClient, Transport, extractive_summary, robots_allows, url_key};
+use providers::firecrawl::{
+    FirecrawlClient, Transport, extractive_summary, public_ip, public_web_url, robots_allows, url_key,
+};
 use providers::http::{Response, Url};
 use serde_json::{Value, json};
 
@@ -17,7 +19,12 @@ impl Transport for Fixture {
                 json!({"success": true, "data": {"web": [
                     {"url": "https://news.example/a?utm_source=x", "title": "  PETR4  anuncia\n dividendos ", "description": "Resumo"},
                     {"title": "Sem endereço"},
-                    {"url": "ftp://news.example/arquivo", "title": "Esquema estranho"}
+                    {"url": "ftp://news.example/arquivo", "title": "Esquema estranho"},
+                    {"url": "http://169.254.169.254/opc/v2/instance/", "title": "Metadata"},
+                    {"url": "http://localhost:3002/v2/crawl", "title": "Local"},
+                    {"url": "http://192.168.0.1/admin", "title": "Roteador"},
+                    {"url": "https://nas.lan/fotos", "title": "Rede de casa"},
+                    {"url": "https://news.example:8443/painel", "title": "Porta estranha"}
                 ]}})
             }
             ("/v2/scrape", Some(body)) => {
@@ -133,4 +140,61 @@ fn url_key_ignores_tracking_scheme_and_trailing_slash() {
     assert_eq!(key, "news.example/a?id=2");
     assert_eq!(url_key("http://news.example/a?id=2&fbclid=z").unwrap(), key);
     assert_eq!(url_key("javascript:alert(1)"), None);
+}
+
+#[tokio::test]
+async fn never_fetches_robots_or_scrapes_internal_addresses() {
+    let client = client((200, ""));
+    for url in [
+        "http://169.254.169.254/latest/meta-data",
+        "http://127.0.0.1/",
+        "https://intranet.local/x",
+    ] {
+        assert!(matches!(client.robots_allow(url).await, Err(ProviderError::Url)));
+        assert!(matches!(client.scrape(url).await, Err(ProviderError::Url)));
+    }
+}
+
+#[test]
+fn public_web_url_accepts_only_public_domains_on_default_ports() {
+    assert!(public_web_url("https://ri.petrobras.com.br/comunicados"));
+    assert!(public_web_url("http://news.example/a"));
+    for url in [
+        "file:///etc/passwd",
+        "gopher://news.example/",
+        "http://169.254.169.254/",
+        "http://2130706433/",
+        "http://0x7f.1/",
+        "http://[::1]/",
+        "http://localhost/",
+        "http://metadata.google.internal/",
+        "https://printer.local./",
+        "https://user:senha@news.example/",
+        "https://news.example:6379/",
+    ] {
+        assert!(!public_web_url(url), "{url} deveria ser recusado");
+    }
+}
+
+#[test]
+fn public_ip_rejects_private_loopback_link_local_and_cgnat() {
+    for ip in ["8.8.8.8", "200.147.1.1", "2606:4700::1111"] {
+        assert!(public_ip(ip.parse().unwrap()), "{ip}");
+    }
+    for ip in [
+        "10.77.0.2",
+        "127.0.0.1",
+        "169.254.169.254",
+        "172.16.0.1",
+        "192.168.1.1",
+        "100.64.0.1",
+        "0.0.0.0",
+        "::1",
+        "fe80::1",
+        "fd00::1",
+        "::ffff:127.0.0.1",
+        "2001:db8::1",
+    ] {
+        assert!(!public_ip(ip.parse().unwrap()), "{ip}");
+    }
 }

@@ -58,6 +58,8 @@ async fn search_deduplicates_news_items_by_content_hash(app: Application) {
                 "https://news.example/a?utm_source=busca",
                 "https://www.news.example/a/",
                 "https://news.example/b",
+                // Link envenenado na busca: nem robots.txt nem scrape (o fake recusa pedidos soltos).
+                "http://169.254.169.254/opc/v2/instance/",
             ]),
         )
         .with("10.77.0.2:3002/v2/scrape", scraped(ARTICLE))
@@ -206,10 +208,16 @@ async fn news_page_filters_by_asset_and_manages_sources(app: Application) {
         .json(json!({"label": "Interno", "url": "https://192.168.100.5/ri"}))
         .await
         .assert_invalid(&["url"]);
-    via_proxy(app.post("/news/sources"))
-        .json(json!({"label": "RI", "url": "http://ri.example/x"}))
-        .await
-        .assert_invalid(&["url"]);
+    for url in [
+        "http://ri.example/x",
+        "https://ri.example:8443/x",
+        "https://nas.home.arpa/ri",
+    ] {
+        via_proxy(app.post("/news/sources"))
+            .json(json!({"label": "RI", "url": url}))
+            .await
+            .assert_invalid(&["url"]);
+    }
     via_proxy(app.post("/news/sources"))
         .json(json!({"label": "RI Vale", "url": "https://ri.example/vale", "asset_id": vale.id}))
         .await
