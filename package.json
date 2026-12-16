@@ -20,6 +20,7 @@
         "@inertiajs/vue3": "^3.11.0",
         "@tailwindcss/vite": "^4.3.3",
         "@vitejs/plugin-vue": "^6.1.1",
+        "pluggy-connect-sdk": "^2.16.0",
         "tailwindcss": "^4.3.3",
         "typescript": "^5.9.3",
         "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
@@ -30,6 +31,7 @@
         "concurrently": "^10.0.6",
         "laravel-vite-plugin": "^3.2.0",
         "nodemon": "3.1.11",
+        "pluggy-js": "^0.19.3",
         "vite-plus": "1.8.0",
         "vue-tsc": "^3.3.14"
     },

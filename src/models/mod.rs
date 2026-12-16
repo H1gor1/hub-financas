@@ -4,6 +4,7 @@ mod import;
 mod institution;
 mod meal_card;
 mod origin;
+mod pluggy_item;
 mod position;
 mod price;
 mod system;
@@ -18,6 +19,7 @@ pub use import::{
 pub use institution::{Institution, InstitutionKind};
 pub use meal_card::{MealCard, MealCardEntry, MealCardKind, MealCategory, MealEntryKind};
 pub use origin::Origin;
+pub use pluggy_item::PluggyItem;
 pub use position::{PositionDaily, RealizedGain};
 pub use price::{ApiQuota, FxRate, IntradayQuote, MarketSource, Price};
 pub use system::{AuditAction, AuditLog, JobRun, JobStatus, Setting};

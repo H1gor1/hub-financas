@@ -6,6 +6,7 @@ license.workspace = true
 description = "Contratos HTTP e decodificação de provedores de dados de mercado"
 
 [dependencies]
+tokio = { version = "1", features = ["time"] }
 http = "1"
 httpdate = "1"
 jiff = { version = "1", features = ["serde"] }

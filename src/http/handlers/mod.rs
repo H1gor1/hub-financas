@@ -2,6 +2,7 @@ pub mod account_balances;
 pub mod accounts;
 pub mod asset_logos;
 pub mod assets;
+pub mod connections;
 pub mod imports;
 pub mod institutions;
 pub mod meal_card_entries;

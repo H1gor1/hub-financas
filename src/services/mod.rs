@@ -8,5 +8,6 @@ pub mod logos;
 pub mod meal_cards;
 pub mod okx;
 pub mod overview;
+pub mod pluggy;
 pub mod portfolio;
 pub mod quotes;

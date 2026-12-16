@@ -1,3 +1,4 @@
+mod pluggy_dump;
 use laravel::schedule::{self, Schedule};
 
 use crate::jobs::{SyncBrapiQuotes, SyncCoinGeckoLogos, SyncCoinGeckoQuotes, SyncOkx, SyncPtaxRates};
