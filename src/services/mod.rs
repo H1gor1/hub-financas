@@ -2,6 +2,7 @@
 
 pub mod balances;
 pub mod export;
+pub mod holdings;
 pub mod import;
 pub mod ledger;
 pub mod logos;

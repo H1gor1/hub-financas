@@ -141,6 +141,61 @@ pub fn summarize(holdings: &[Holding]) -> Summary {
     summary
 }
 
+/// Um ativo dentro de uma conta (ex.: BTC na "OKX Pay"), avaliado pela última cotação.
+#[derive(Clone, Debug, Serialize)]
+pub struct AccountHolding {
+    pub account_id: i64,
+    pub asset_id: i64,
+    pub symbol: String,
+    pub name: String,
+    pub class: String,
+    pub logo_url: Option<String>,
+    pub quantity: Decimal,
+    pub market_value: Option<Decimal>,
+}
+
+/// Posição de cada conta no último dia recalculado de cada ativo.
+pub async fn by_account() -> laravel::Result<Vec<AccountHolding>> {
+    let prices = latest_prices().await?;
+    let rows = db::query!(
+        "WITH latest AS (
+             SELECT asset_id, max(on_date) AS on_date FROM positions_daily
+             WHERE account_id IS NULL GROUP BY asset_id
+         )
+         SELECT p.account_id, p.quantity, a.id, a.symbol, a.name, a.class::text AS class, a.logo_path
+         FROM positions_daily p
+         JOIN latest l ON l.asset_id = p.asset_id AND l.on_date = p.on_date
+         JOIN assets a ON a.id = p.asset_id
+         WHERE p.account_id IS NOT NULL AND p.quantity > 0 AND a.deleted_at IS NULL
+         ORDER BY p.account_id, a.symbol"
+    )
+    .select()
+    .await?;
+
+    rows.into_iter()
+        .map(|row| {
+            let asset_id: i64 = row.try_get("id")?;
+            let quantity: Decimal = row.try_get("quantity")?;
+            let class: String = row.try_get("class")?;
+            let logo_path: Option<String> = row.try_get("logo_path")?;
+            Ok(AccountHolding {
+                account_id: row.try_get("account_id")?,
+                asset_id,
+                symbol: row.try_get("symbol")?,
+                name: row.try_get("name")?,
+                logo_url: (!matches!(class.as_str(), "fixed_income" | "cdi_box"))
+                    .then(|| logos::url_for(asset_id, logo_path.as_deref()))
+                    .flatten(),
+                class,
+                market_value: prices
+                    .get(&asset_id)
+                    .map(|(price, _)| (quantity.clone() * price.clone()).round(2).normalized()),
+                quantity: quantity.normalized(),
+            })
+        })
+        .collect()
+}
+
 /// Última cotação conhecida em reais (e data) para cada ativo ativo, com a mesma precedência da Carteira.
 pub async fn latest_prices() -> laravel::Result<BTreeMap<i64, (Decimal, Date)>> {
     let today = crate::services::quotes::local_date(laravel::now().timestamp())?;
