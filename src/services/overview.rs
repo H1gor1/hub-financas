@@ -1,6 +1,9 @@
 //! Histórico esparso: só há um novo ponto quando muda o caixa, a posição ou o preço.
+//!
+//! Conta marcada como fora do patrimônio (`excluded_from_net_worth`) não entra em nada daqui,
+//! nem no passado: marcar ou desmarcar redesenha a curva inteira, sem salto no dia da troca.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::db;
 use laravel::numeric::Decimal;
@@ -31,9 +34,17 @@ struct Day {
 
 pub async fn history() -> laravel::Result<History> {
     let mut days = BTreeMap::<Date, Day>::new();
+    // A posição consolidada no CPF menos o que está em contas fora do patrimônio naquele dia.
     let positions = db::query!(
-        "SELECT p.on_date, p.asset_id, p.quantity, p.total_cost
+        "SELECT p.on_date, p.asset_id,
+                p.quantity - COALESCE(x.quantity, 0) AS quantity,
+                p.total_cost - COALESCE(x.total_cost, 0) AS total_cost
          FROM positions_daily p JOIN assets a ON a.id = p.asset_id
+         LEFT JOIN LATERAL (
+             SELECT sum(d.quantity) AS quantity, sum(d.total_cost) AS total_cost
+             FROM positions_daily d JOIN accounts c ON c.id = d.account_id
+             WHERE d.asset_id = p.asset_id AND d.on_date = p.on_date AND c.excluded_from_net_worth
+         ) x ON true
          WHERE p.account_id IS NULL AND a.deleted_at IS NULL"
     )
     .select()
@@ -53,7 +64,7 @@ pub async fn history() -> laravel::Result<History> {
     let cash = db::query!(
         "SELECT trade_date, sum(CASE WHEN kind = 'withdrawal' THEN -gross_amount ELSE gross_amount END) AS amount
          FROM transactions WHERE asset_id IS NULL AND deleted_at IS NULL AND gross_amount IS NOT NULL
-         AND account_id IN (SELECT id FROM accounts WHERE deleted_at IS NULL)
+         AND account_id IN (SELECT id FROM accounts WHERE deleted_at IS NULL AND NOT excluded_from_net_worth)
          AND account_id NOT IN (SELECT account_id FROM bank_movements WHERE deleted_at IS NULL)
          AND kind IN ('initial_balance', 'contribution', 'withdrawal', 'balance_adjustment')
          GROUP BY trade_date"
@@ -70,7 +81,7 @@ pub async fn history() -> laravel::Result<History> {
     let bank = db::query!(
         "SELECT LEAST(m.posted_on, {today}) AS on_date, sum(m.amount) AS amount
          FROM bank_movements m JOIN accounts a ON a.id = m.account_id
-         WHERE m.deleted_at IS NULL AND a.deleted_at IS NULL
+         WHERE m.deleted_at IS NULL AND a.deleted_at IS NULL AND NOT a.excluded_from_net_worth
            AND (m.status = 'posted' OR a.kind = 'credit_card')
            AND m.category IS DISTINCT FROM 'opening_balance'
          GROUP BY 1"
@@ -87,7 +98,8 @@ pub async fn history() -> laravel::Result<History> {
     let opening = db::query!(
         "SELECT COALESCE(sum(m.amount), 0) AS amount
          FROM bank_movements m JOIN accounts a ON a.id = m.account_id
-         WHERE m.deleted_at IS NULL AND a.deleted_at IS NULL AND m.category = 'opening_balance'"
+         WHERE m.deleted_at IS NULL AND a.deleted_at IS NULL AND NOT a.excluded_from_net_worth
+           AND m.category = 'opening_balance'"
     )
     .select()
     .await?;
@@ -192,6 +204,8 @@ pub struct Cash {
     pub accounts: Decimal,
     /// Saldo devedor dos cartões (negativo), com as parcelas futuras.
     pub cards: Decimal,
+    /// Saldo das contas fora do patrimônio (ex.: dinheiro guardado para outra pessoa).
+    pub set_aside: Decimal,
 }
 
 impl Cash {
@@ -200,7 +214,8 @@ impl Cash {
     }
 }
 
-/// Saldo de cada conta não excluída, pela regra de `balances::current`.
+/// Saldo de cada conta não excluída, pela regra de `balances::current`. Conta fora do
+/// patrimônio vai só para `set_aside`.
 pub async fn cash(accounts: &[Account]) -> laravel::Result<Cash> {
     let mut balances = super::balances::current().await?.by_account;
 
@@ -209,7 +224,9 @@ pub async fn cash(accounts: &[Account]) -> laravel::Result<Cash> {
         let Some(balance) = balances.remove(&account.id) else {
             continue;
         };
-        if account.kind == AccountKind::CreditCard {
+        if account.excluded_from_net_worth {
+            cash.set_aside += balance;
+        } else if account.kind == AccountKind::CreditCard {
             cash.cards += balance;
         } else {
             cash.accounts += balance;
@@ -217,7 +234,29 @@ pub async fn cash(accounts: &[Account]) -> laravel::Result<Cash> {
     }
     cash.accounts = cash.accounts.round(2).normalized();
     cash.cards = cash.cards.round(2).normalized();
+    cash.set_aside = cash.set_aside.round(2).normalized();
     Ok(cash)
+}
+
+/// Valor de mercado das posições em contas fora do patrimônio (ex.: cripto numa carteira de terceiros).
+pub async fn excluded_investments(accounts: &[Account]) -> laravel::Result<Decimal> {
+    let excluded: BTreeSet<i64> = accounts
+        .iter()
+        .filter(|account| account.excluded_from_net_worth)
+        .map(|account| account.id)
+        .collect();
+    if excluded.is_empty() {
+        return Ok(Decimal::default());
+    }
+    let mut total = Decimal::default();
+    for holding in super::portfolio::by_account().await? {
+        if let Some(value) = holding.market_value
+            && excluded.contains(&holding.account_id)
+        {
+            total += value;
+        }
+    }
+    Ok(total.round(2).normalized())
 }
 
 pub async fn choices() -> laravel::Result<(Vec<Account>, Vec<AssetItem>)> {
