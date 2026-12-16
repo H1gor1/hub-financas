@@ -16,6 +16,8 @@ export interface Account {
     kind: string;
     notes: string | null;
     origin?: string;
+    /** Visível, mas fora do patrimônio (ex.: dinheiro guardado para outra pessoa). */
+    excluded_from_net_worth?: boolean;
 }
 
 export interface AccountWithBalance extends Account {
@@ -33,6 +35,9 @@ export interface AccountsSummary {
     brlCount: number;
     otherCurrencyCount: number;
     otherCurrencyWithBalanceCount: number;
+    /** Contas fora do patrimônio: aparecem na lista, mas não somam no total. */
+    excludedCount: number;
+    excludedTotal: string;
 }
 
 export interface Asset {
@@ -174,9 +179,15 @@ export function summarizeAccounts(accounts: Account[], balances: Record<string, 
     let brlCount = 0;
     let otherCurrencyCount = 0;
     let otherCurrencyWithBalanceCount = 0;
+    const excludedValues: string[] = [];
 
     for (const account of accounts) {
         const hasBalance = Object.hasOwn(balances, String(account.id));
+        if (account.excluded_from_net_worth) {
+            if (hasBalance && account.currency.toUpperCase() === 'BRL')
+                excludedValues.push(balances[String(account.id)]);
+            continue;
+        }
         if (account.currency.toUpperCase() === 'BRL') {
             brlCount += 1;
             if (hasBalance) brlValues.push(balances[String(account.id)]);
@@ -192,6 +203,8 @@ export function summarizeAccounts(accounts: Account[], balances: Record<string, 
         brlCount,
         otherCurrencyCount,
         otherCurrencyWithBalanceCount,
+        excludedCount: accounts.filter((account) => account.excluded_from_net_worth).length,
+        excludedTotal: sumDecimals(excludedValues),
     };
 }
 

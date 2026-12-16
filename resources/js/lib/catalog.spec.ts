@@ -109,6 +109,23 @@ describe('summarizeAccounts', () => {
             brlCount: 3,
             otherCurrencyCount: 2,
             otherCurrencyWithBalanceCount: 1,
+            excludedCount: 0,
+            excludedTotal: '0',
+        });
+    });
+
+    it('mostra a conta fora do patrimônio à parte, sem somar no total', () => {
+        const accounts = [
+            makeAccount({ id: 1 }),
+            makeAccount({ id: 2, kind: 'savings', excluded_from_net_worth: true }),
+        ];
+        const balances = { '1': '100', '2': '3742.19' };
+
+        expect(summarizeAccounts(accounts, balances)).toMatchObject({
+            brlTotal: '100',
+            totalCount: 2,
+            excludedCount: 1,
+            excludedTotal: '3742.19',
         });
     });
 });

@@ -19,6 +19,8 @@ const props = defineProps<
         invested: string;
         cash: string;
         card_debt: string;
+        /** Contas fora do patrimônio (ex.: dinheiro de outra pessoa), mostradas à parte. */
+        set_aside: string;
         holdings: Holding[];
         transactions: Entry[];
         history: Point[];
@@ -58,6 +60,9 @@ const estimated = computed(() => points.value.some((p) => p.estimated));
                         <dd class="text-hero-muted">{{ money(formatBRL(card_debt)) }}</dd>
                     </div>
                 </dl>
+                <small v-if="Number(set_aside)" class="mt-1 block"
+                    >Guardado para terceiros {{ money(formatBRL(set_aside)) }} (fora do total)</small
+                >
                 <small v-if="Number(unpriced_cost)" class="mt-1 block"
                     >{{ money(formatBRL(unpriced_cost)) }} sem preço fora do total</small
                 >

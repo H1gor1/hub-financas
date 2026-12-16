@@ -5,6 +5,7 @@ import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
 import LoadingSpinner from '@/components/LoadingSpinner.vue';
+import ToggleSwitch from '@/components/ToggleSwitch.vue';
 import { defaultAccountKind, diffFields, type Account, type Institution } from '@/lib/catalog';
 import { accountKinds } from '@/lib/labels';
 import { formatAlphaCodeMask } from '@/lib/masks';
@@ -28,12 +29,20 @@ const form = useForm({
         props.account?.kind ?? defaultAccountKind(props.institutions.find((i) => i.id === initialInstitutionId)?.kind),
     currency: props.account?.currency ?? 'BRL',
     notes: props.account?.notes ?? '',
+    excluded_from_net_worth: false,
+});
+
+const countsInNetWorth = computed({
+    get: () => !form.excluded_from_net_worth,
+    set: (counts: boolean) => {
+        form.excluded_from_net_worth = !counts;
+    },
 });
 
 const confirmingDelete = ref(false);
 const deleting = ref(false);
 
-const knownFields = new Set(['institution_id', 'name', 'kind', 'currency', 'notes']);
+const knownFields = new Set(['institution_id', 'name', 'kind', 'currency', 'notes', 'excluded_from_net_worth']);
 const otherErrors = computed(() =>
     Object.entries(form.errors)
         .filter(([field]) => !knownFields.has(field))
@@ -79,6 +88,7 @@ function submit() {
         form.transform(() => ({
             institution_id: Number(form.institution_id),
             ...payload,
+            excluded_from_net_worth: form.excluded_from_net_worth,
         })).post('/accounts', {
             preserveScroll: true,
             onSuccess: async () => {
@@ -171,6 +181,14 @@ function remove() {
             />
             <span v-if="form.errors.notes" role="alert" class="text-sm text-negative">{{ form.errors.notes }}</span>
         </label>
+
+        <div v-if="!account" class="rounded-2xl border border-divider px-3 py-1">
+            <ToggleSwitch
+                v-model="countsInNetWorth"
+                label="Contar no patrimônio"
+                description="Desligue para dinheiro de outra pessoa: a conta aparece, mas fica fora do total."
+            />
+        </div>
 
         <p v-for="message in otherErrors" :key="message" role="alert" class="text-sm text-negative">{{ message }}</p>
 

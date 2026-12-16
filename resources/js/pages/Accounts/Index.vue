@@ -9,6 +9,8 @@ import AccountForm from '@/components/accounts/AccountForm.vue';
 import BalanceForm from '@/components/accounts/BalanceForm.vue';
 import HoldingForm from '@/components/accounts/HoldingForm.vue';
 import InstitutionForm from '@/components/accounts/InstitutionForm.vue';
+import NetWorthBadge from '@/components/accounts/NetWorthBadge.vue';
+import NetWorthSwitch from '@/components/accounts/NetWorthSwitch.vue';
 import HeroSummary from '@/components/HeroSummary.vue';
 import Initials from '@/components/Initials.vue';
 import PanelDialog from '@/components/PanelDialog.vue';
@@ -24,7 +26,7 @@ import {
     type Asset,
     type Institution,
 } from '@/lib/catalog';
-import { formatMoney, formatQuantity } from '@/lib/format';
+import { formatBRL, formatMoney, formatQuantity } from '@/lib/format';
 import { accountKinds, balanceOperations, institutionKinds, type BalanceOperation } from '@/lib/labels';
 import { MASKED_QUANTITY, money, moneyForCurrency, valuesHidden } from '@/lib/privacy';
 
@@ -152,6 +154,10 @@ function isForeignCurrency(currency: string): boolean {
                             ? '1 conta em outra moeda fora do total em reais'
                             : `${summary.otherCurrencyCount} contas em outras moedas fora do total em reais`
                     }}
+                </small>
+                <small v-if="summary.excludedCount > 0" class="mt-1 block">
+                    {{ money(formatBRL(summary.excludedTotal)) }} fora do total ·
+                    {{ summary.excludedCount === 1 ? '1 conta' : `${summary.excludedCount} contas` }} fora do patrimônio
                 </small>
                 <template #actions>
                     <button
@@ -305,6 +311,9 @@ function isForeignCurrency(currency: string): boolean {
                                 <small v-if="isForeignCurrency(account.currency)">
                                     {{ account.currency.toUpperCase() }}
                                 </small>
+                                <small v-if="account.excluded_from_net_worth" class="mt-1 block">
+                                    <NetWorthBadge />
+                                </small>
                             </span>
                             <span class="shrink-0 text-secondary" aria-hidden="true">›</span>
                         </button>
@@ -352,6 +361,9 @@ function isForeignCurrency(currency: string): boolean {
                                 </strong>
                                 <small v-if="isForeignCurrency(account.currency)">
                                     {{ account.currency.toUpperCase() }}
+                                </small>
+                                <small v-if="account.excluded_from_net_worth" class="mt-1 block">
+                                    <NetWorthBadge />
                                 </small>
                             </span>
                             <span class="shrink-0 text-secondary" aria-hidden="true">›</span>
@@ -500,6 +512,10 @@ function isForeignCurrency(currency: string): boolean {
                             </div>
                         </div>
                     </div>
+                </div>
+
+                <div class="mb-6 rounded-2xl border border-divider px-3 py-1">
+                    <NetWorthSwitch :key="`net-worth-${dialog.account.id}`" :account="dialog.account" />
                 </div>
 
                 <AccountForm

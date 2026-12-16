@@ -3,6 +3,7 @@ import { Link, router, useForm } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 
 import HeroSummary from '@/components/HeroSummary.vue';
+import NetWorthBadge from '@/components/accounts/NetWorthBadge.vue';
 import Initials from '@/components/Initials.vue';
 import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import PanelDialog from '@/components/PanelDialog.vue';
@@ -33,6 +34,7 @@ interface AccountSummary {
     currency: string;
     bank_code: string | null;
     account_number: string | null;
+    excluded_from_net_worth: boolean;
     total_count: number;
     inflows: string;
     outflows: string;
@@ -282,6 +284,7 @@ function formatCycleLabel(cycle: string): string {
                             money(formatBRL(selected_account.pending_balance))
                         }})
                     </template>
+                    <template v-if="selected_account.excluded_from_net_worth"> · fora do patrimônio</template>
                 </small>
 
                 <template #actions>
@@ -379,6 +382,7 @@ function formatCycleLabel(cycle: string): string {
                             <Initials :name="acc.institution_name" />
                             <div class="min-w-0 flex-1">
                                 <p class="truncate text-sm font-semibold">{{ acc.account_name }}</p>
+                                <NetWorthBadge v-if="acc.excluded_from_net_worth" class="my-0.5" />
                                 <p class="text-xs text-secondary">{{ acc.total_count }} lançamentos</p>
                             </div>
                             <div class="text-right">
@@ -419,6 +423,7 @@ function formatCycleLabel(cycle: string): string {
                             <Initials :name="acc.institution_name" />
                             <div class="min-w-0 flex-1">
                                 <p class="truncate text-sm font-semibold">{{ acc.account_name }}</p>
+                                <NetWorthBadge v-if="acc.excluded_from_net_worth" class="my-0.5" />
                                 <p class="text-xs text-secondary">{{ acc.institution_name }}</p>
                             </div>
                             <div class="text-right">
@@ -459,6 +464,7 @@ function formatCycleLabel(cycle: string): string {
                             <Initials :name="acc.institution_name" />
                             <div class="min-w-0 flex-1">
                                 <p class="truncate text-sm font-semibold">{{ acc.account_name }}</p>
+                                <NetWorthBadge v-if="acc.excluded_from_net_worth" class="my-0.5" />
                                 <p class="text-xs text-secondary">
                                     {{ acc.total_count }} lançamentos
                                     <template v-if="acc.pending_count > 0"> · {{ acc.pending_count }} pend. </template>
