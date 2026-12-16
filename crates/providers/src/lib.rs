@@ -1,5 +1,6 @@
 pub mod brapi;
 pub mod coingecko;
+pub mod firecrawl;
 pub mod http;
 pub mod pluggy;
 pub mod ptax;
