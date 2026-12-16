@@ -18,9 +18,10 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 
 use super::matching::{
-    PluggyCandidate, canonical_institution_key, find_cross_source_match, find_pending_upgrade_match,
-    find_unique_date_amount_match, is_reserve_mirror_credit, is_yield_tx, match_local_account, multi_yield_timestamps,
-    pluggy_account_kind, signed_pluggy_balance,
+    PluggyCandidate, account_display_name, canonical_institution_key, detect_institution, find_cross_source_match,
+    find_pending_upgrade_match, find_unique_date_amount_match, institution_display_name, is_aggregator_name,
+    is_reserve_mirror_credit, is_yield_tx, match_local_account, multi_yield_timestamps, pluggy_account_kind,
+    signed_pluggy_balance,
 };
 use crate::audit;
 use crate::config::services::Pluggy;
@@ -170,11 +171,12 @@ pub async fn run_with_client<T: Transport>(
     let mut collected = Vec::with_capacity(items.len());
     for stored in items {
         let remote = client.item(&stored.item_id).await?;
-        let institution = remote
-            .connector
-            .map(|c| c.name)
-            .unwrap_or_else(|| stored.institution.clone());
         let remote_accounts = client.accounts(&stored.item_id).await?;
+        let institution = item_institution(
+            &remote_accounts.iter().collect::<Vec<_>>(),
+            remote.connector.as_ref().map(|c| c.name.as_str()),
+            &stored.institution,
+        );
         let needs_investments = remote_accounts.iter().any(|acc| {
             acc.kind == AccountType::Bank
                 && acc
@@ -236,7 +238,6 @@ pub async fn run_from_snapshots(snapshots: &[Snapshot], actor: &str) -> Result<P
 
     for snap in snapshots {
         let mut accounts = Vec::with_capacity(snap.accounts.len());
-        let mut fallback_inst: Option<String> = None;
 
         for acc_snap in &snap.accounts {
             let account: PluggyAccount = match serde_json::from_str(acc_snap.account.get()) {
@@ -246,9 +247,6 @@ pub async fn run_from_snapshots(snapshots: &[Snapshot], actor: &str) -> Result<P
                     continue;
                 }
             };
-            if fallback_inst.is_none() && account.kind == AccountType::Bank && !account.name.trim().is_empty() {
-                fallback_inst = Some(account.name.clone());
-            }
             let bills: Vec<PluggyBill> = acc_snap
                 .bills
                 .iter()
@@ -276,11 +274,11 @@ pub async fn run_from_snapshots(snapshots: &[Snapshot], actor: &str) -> Result<P
             .filter_map(|raw| serde_json::from_str::<PluggyInvestment>(raw.get()).ok())
             .collect();
 
-        let institution = stored_items
-            .get(&snap.item_id)
-            .cloned()
-            .or(fallback_inst)
-            .unwrap_or_else(|| "Pluggy".to_string());
+        let institution = item_institution(
+            &accounts.iter().map(|bundle| &bundle.account).collect::<Vec<_>>(),
+            None,
+            stored_items.get(&snap.item_id).map_or("", String::as_str),
+        );
 
         collected.push(CollectedItem {
             item_id: snap.item_id.clone(),
@@ -295,6 +293,26 @@ pub async fn run_from_snapshots(snapshots: &[Snapshot], actor: &str) -> Result<P
     let mut report = persist_collected(&collected, actor).await?;
     report.warnings.extend(parse_warnings);
     Ok(report)
+}
+
+/// Banco real do item. Com o conector "Meu Pluggy" o `connector.name` não diz qual é o banco,
+/// então o código COMPE e os nomes das contas vêm antes dele.
+fn item_institution(accounts: &[&PluggyAccount], connector: Option<&str>, stored: &str) -> String {
+    let named = |name: &str| {
+        institution_display_name(name)
+            .map(str::to_string)
+            .unwrap_or_else(|| name.trim().to_string())
+    };
+    detect_institution(accounts)
+        .or_else(|| connector.filter(|name| !is_aggregator_name(name)).map(named))
+        .or_else(|| (!is_aggregator_name(stored)).then(|| named(stored)))
+        .or_else(|| {
+            accounts
+                .iter()
+                .find(|account| account.kind == AccountType::Bank && !account.name.trim().is_empty())
+                .map(|account| account.name.trim().to_string())
+        })
+        .unwrap_or_else(|| "Pluggy".to_string())
 }
 
 async fn persist_collected(collected: &[CollectedItem], actor: &str) -> Result<PluggySyncReport, PluggySyncError> {
@@ -313,16 +331,20 @@ async fn persist_collected(collected: &[CollectedItem], actor: &str) -> Result<P
         let mut touched_statements: BTreeSet<i64> = BTreeSet::new();
 
         for item in collected {
+            let inst = &item.institution;
+            let id = &item.item_id;
             if let Some(status) = item.status.as_deref() {
-                let inst = &item.institution;
                 let sync = item.last_sync;
-                let id = &item.item_id;
                 db::query!(
                     tx,
                     "UPDATE pluggy_items SET institution = {inst}, status = {status}, last_sync = {sync} WHERE item_id = {id}"
                 )
                 .statement()
                 .await?;
+            } else {
+                db::query!(tx, "UPDATE pluggy_items SET institution = {inst} WHERE item_id = {id}")
+                    .statement()
+                    .await?;
             }
 
             report.items_synced += 1;
@@ -1047,7 +1069,9 @@ async fn sync_reserve_subaccounts(
     let inst_label = Institution::find_or_fail(parent_account.institution_id)
         .await
         .map(|i| i.name)
-        .unwrap_or_else(|_| institution_name.to_string());
+        .ok()
+        .filter(|name| !is_aggregator_name(name))
+        .unwrap_or_else(|| institution_name.to_string());
 
     let mut synced = 0usize;
 
@@ -1070,7 +1094,7 @@ async fn sync_reserve_subaccounts(
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or(box_name);
             let reserve_key = reserve_pluggy_id(&pluggy_account.id, ident);
-            let display_name = format!("{inst_label} — {box_name}");
+            let display_name = format!("Cofrinho {box_name}");
 
             upsert_reserve_account_and_balance(
                 parent_account.institution_id,
@@ -1105,7 +1129,7 @@ async fn sync_reserve_subaccounts(
 
         if rdb_total.is_sign_positive() {
             let reserve_key = reserve_pluggy_id(&pluggy_account.id, "rdb");
-            let display_name = format!("{inst_label} — Caixinhas (RDB)");
+            let display_name = format!("Caixinhas {inst_label}");
             upsert_reserve_account_and_balance(
                 parent_account.institution_id,
                 &reserve_key,
@@ -1147,8 +1171,12 @@ async fn upsert_reserve_account_and_balance(
 
     let reserve_acc = match existing {
         Some(mut acc) => {
-            if !acc.manually_edited && acc.name != display_name {
-                update!(acc { name: display_name }).await?;
+            if !acc.manually_edited && (acc.name != display_name || acc.institution_id != institution_id) {
+                update!(acc {
+                    name: display_name,
+                    institution_id: institution_id,
+                })
+                .await?;
             }
             acc
         }
@@ -1197,14 +1225,14 @@ async fn resolve_or_create_pluggy_account(
         .into_iter()
         .map(|i| (i.id, i))
         .collect();
+    let credit_limit = pluggy_account
+        .credit_data
+        .as_ref()
+        .and_then(|c| c.credit_limit)
+        .map(to_framework_decimal);
 
     if let Some(found) = match_local_account(pluggy_account, Some(institution_name), &local_accounts, &institutions) {
         let mut acc = found.clone();
-        let credit_limit = pluggy_account
-            .credit_data
-            .as_ref()
-            .and_then(|c| c.credit_limit)
-            .map(to_framework_decimal);
         let pluggy_id_changed = acc.pluggy_account_id.as_deref() != Some(pluggy_account.id.as_str());
         let need_update = pluggy_id_changed
             || (acc.account_number.is_none() && pluggy_account.number.is_some())
@@ -1220,42 +1248,13 @@ async fn resolve_or_create_pluggy_account(
             })
             .await?;
         }
+        fix_aggregator_account(&mut acc, &institutions, institution_name).await?;
         return Ok(acc);
     }
 
-    let inst_key = canonical_institution_key(institution_name);
-    let institution = match institutions
-        .values()
-        .find(|i| canonical_institution_key(&i.name) == inst_key)
-    {
-        Some(existing) => existing.clone(),
-        None => {
-            create!(Institution {
-                name: institution_name,
-                kind: InstitutionKind::Bank,
-                country: "BR",
-                origin: Origin::ImportPluggy,
-            })
-            .await?
-        }
-    };
-
+    let institution = find_or_create_institution(&institutions, institution_name).await?;
     let kind = pluggy_account_kind(pluggy_account);
-    let credit_limit = pluggy_account
-        .credit_data
-        .as_ref()
-        .and_then(|c| c.credit_limit)
-        .map(to_framework_decimal);
-    let display_name = if pluggy_account.name.trim().is_empty() {
-        let suffix = match kind {
-            AccountKind::CreditCard => "Cartão de crédito",
-            AccountKind::Savings => "Poupança",
-            _ => "Conta corrente",
-        };
-        format!("{institution_name} — {suffix}")
-    } else {
-        pluggy_account.name.trim().to_string()
-    };
+    let display_name = account_display_name(kind, &institution.name);
 
     create!(Account {
         institution_id: institution.id,
@@ -1266,6 +1265,53 @@ async fn resolve_or_create_pluggy_account(
         pluggy_account_id: Some(pluggy_account.id.clone()),
         credit_limit,
         origin: Origin::ImportPluggy,
+    })
+    .await
+}
+
+async fn find_or_create_institution(
+    institutions: &HashMap<i64, Institution>,
+    institution_name: &str,
+) -> laravel::Result<Institution> {
+    let inst_key = canonical_institution_key(institution_name);
+    if let Some(existing) = institutions
+        .values()
+        .filter(|i| canonical_institution_key(&i.name) == inst_key)
+        .min_by_key(|i| i.id)
+    {
+        return Ok(existing.clone());
+    }
+    create!(Institution {
+        name: institution_name,
+        kind: InstitutionKind::Bank,
+        country: "BR",
+        origin: Origin::ImportPluggy,
+    })
+    .await
+}
+
+/// Contas criadas quando o item ainda gravava "MeuPluggy" como banco: passam para a instituição
+/// real e, se o nome também foi gerado pela sincronização, ganham o nome legível.
+/// Contas editadas à mão não mudam.
+async fn fix_aggregator_account(
+    account: &mut Account,
+    institutions: &HashMap<i64, Institution>,
+    institution_name: &str,
+) -> laravel::Result<()> {
+    if account.manually_edited || account.origin != Origin::ImportPluggy || is_aggregator_name(institution_name) {
+        return Ok(());
+    }
+    let Some(current) = institutions.get(&account.institution_id) else {
+        return Ok(());
+    };
+    if !is_aggregator_name(&current.name) {
+        return Ok(());
+    }
+    let institution = find_or_create_institution(institutions, institution_name).await?;
+    let name = account_display_name(account.kind, &institution.name);
+    update!(account {
+        institution_id: institution.id,
+        name: name,
     })
     .await
 }

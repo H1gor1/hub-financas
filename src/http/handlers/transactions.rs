@@ -77,7 +77,7 @@ impl EditTransaction {
 pub async fn index() -> laravel::Result<Page> {
     let transactions = overview::transactions(500).await?;
     let (accounts, assets) = overview::choices().await?;
-    let cash = overview::cash_total(&accounts).await?;
+    let cash = overview::cash(&accounts).await?.accounts;
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
     Ok(inertia::render(
         "Transactions/Index",

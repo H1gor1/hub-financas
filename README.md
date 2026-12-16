@@ -110,6 +110,13 @@ printf '%s' "$okx_passphrase" | podman secret create patrimonio-okx-passphrase -
 unset okx_api_key okx_secret_key okx_passphrase
 ```
 
+O que a chave `Read` consegue ler, e como cada coisa entra no razão:
+
+- Trading (`fills-history`, `account/bills`), depósitos e saques cripto (`asset/deposit-history`, `asset/withdrawal-history`).
+- Conta funding desde 2021 (`asset/bills-history`): compras do OKX Pay / "Comprar cripto" (tipos 117, 200) viram compra quando a API traz os dois lados (BRL saiu, cripto entrou) no mesmo instante.
+- Conversões (`asset/convert/history`) e PIX em BRL (`fiat/deposit-order-history`, `fiat/withdrawal-order-history`).
+- O que sobrar sem histórico (por exemplo, compra do OKX Pay paga direto no PIX/cartão, que não aparece como ordem) é coberto por um **ajuste automático** (`position_adjustment` para cripto, `balance_adjustment` para BRL) com a nota "Ajuste automático: … alinhado à OKX", para o saldo bater com trading + funding + Earn. O custo desse ajuste é estimado (PM atual para o que já havia, cotação de mercado para a diferença). Se você apagar o ajuste, ele não volta enquanto o saldo da OKX for o mesmo. O histórico de compra/venda do OKX Pay (`fiat/buy-sell/history`) só existe para clientes institucionais das Bahamas, e a carteira Web3 (autocustódia) não é acessível pela API da corretora.
+
 Crie `~/.config/patrimonio/.env` com os valores abaixo. Em `APP_KEY`, informe `base64:` seguido do resultado de `openssl rand -base64 32`. Em `AUTH_ALLOWED_USER`, informe o login exato do Authelia. Ajuste domínio e nome de usuário nos serviços correspondentes se usar valores diferentes.
 
 ```dotenv

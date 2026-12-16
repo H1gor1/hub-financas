@@ -22,14 +22,14 @@ use sha2::{Digest, Sha256};
 
 use super::client::{MAX_PAGES, OkxReadOnlyClient};
 use super::fx::{DatabasePtaxProvider, PtaxProvider};
-use super::reconcile::{self, ReconcileError, ReconciliationReport};
-use super::types::{Bill, Deposit, Fill, OkxError, Withdrawal};
+use super::reconcile::{self, ReconcileError, ReconciliationReport, SuggestedAdjustment};
+use super::types::{Bill, ConvertTrade, Deposit, FiatOrder, Fill, FundingBill, OkxError, Paginated, Withdrawal};
 use crate::audit;
 use crate::config::services::Okx;
 use crate::jobs::RecalculatePositions;
 use crate::models::{
-    Account, AccountKind, Asset, AssetClass, Institution, InstitutionKind, Origin, PriceSource, Transaction,
-    TransactionKind,
+    Account, AccountKind, Asset, AssetClass, Institution, InstitutionKind, Origin, PositionDaily, PriceSource,
+    Transaction, TransactionKind,
 };
 
 /// Evento da OKX que não foi gravado no livro-razão por aguardar conversão confiável para BRL.
@@ -56,7 +56,19 @@ pub struct OkxSyncReport {
     pub pending_conversion: Vec<PendingConversion>,
     pub warnings: Vec<String>,
     pub touched_assets: Vec<i64>,
+    /// Ajustes automáticos gravados para o razão bater com o saldo real da OKX.
+    #[serde(default)]
+    pub aligned: Vec<AlignedBalance>,
     pub reconciliation: ReconciliationReport,
+}
+
+/// Um ajuste automático (`position_adjustment` ou `balance_adjustment`) criado pela conciliação.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlignedBalance {
+    pub currency: String,
+    pub okx_total: String,
+    pub computed_before: String,
+    pub outcome: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -143,12 +155,36 @@ pub async fn run_with_ptax(
     let archive_bills_page = client.bills_archive().await?;
 
     let mut warnings = Vec::new();
+    // Compras pelo OKX Pay / "Comprar cripto", conversões e PIX ficam fora do trading; esses
+    // endpoints podem não valer para a conta ou região, então a falha vira aviso.
+    let funding_bills_page = optional_source("asset/bills-history", client.funding_bills().await, &mut warnings);
+    let converts_page = optional_source("asset/convert/history", client.convert_history().await, &mut warnings);
+    let fiat_deposits_page = optional_source(
+        "fiat/deposit-order-history",
+        client.fiat_deposits().await,
+        &mut warnings,
+    );
+    let fiat_withdrawals_page = optional_source(
+        "fiat/withdrawal-order-history",
+        client.fiat_withdrawals().await,
+        &mut warnings,
+    );
+    let converts_available = converts_page.is_some();
+    let funding_bills_page = funding_bills_page.unwrap_or_else(empty_page);
+    let converts_page = converts_page.unwrap_or_else(empty_page);
+    let fiat_deposits_page = fiat_deposits_page.unwrap_or_else(empty_page);
+    let fiat_withdrawals_page = fiat_withdrawals_page.unwrap_or_else(empty_page);
+
     for (label, truncated) in [
         ("fills-history", fills_page.truncated),
         ("deposit-history", deposits_page.truncated),
         ("withdrawal-history", withdrawals_page.truncated),
         ("account/bills", recent_bills_page.truncated),
         ("account/bills-archive", archive_bills_page.truncated),
+        ("asset/bills-history", funding_bills_page.truncated),
+        ("asset/convert/history", converts_page.truncated),
+        ("fiat/deposit-order-history", fiat_deposits_page.truncated),
+        ("fiat/withdrawal-order-history", fiat_withdrawals_page.truncated),
     ] {
         if truncated {
             let warning = format!(
@@ -174,9 +210,81 @@ pub async fn run_with_ptax(
     let mut pending_conversion = Vec::new();
     let mut ignored = 0usize;
 
-    for fill in fills {
+    for fill in &fills {
+        collect_outcome(
+            candidates_from_fill(account.id, fill, ptax).await?,
+            &mut candidates,
+            &mut pending_conversion,
+            &mut ignored,
+        );
+    }
+
+    let mut synthetic = Vec::new();
+    for trade in &converts_page.items {
+        let Some(fill) = fill_from_convert(trade) else {
+            ignored += 1;
+            continue;
+        };
+        if already_executed(&fill, &fills) {
+            ignored += 1;
+            continue;
+        }
+        synthetic.push(fill.clone());
         collect_outcome(
             candidates_from_fill(account.id, &fill, ptax).await?,
+            &mut candidates,
+            &mut pending_conversion,
+            &mut ignored,
+        );
+    }
+
+    let (funding_fills, unpaired) = fills_from_funding_bills(&funding_bills_page.items, converts_available);
+    for fill in funding_fills {
+        // A mesma compra pode vir também como execução no trading ou como conversão.
+        if already_executed(&fill, &fills) || already_executed(&fill, &synthetic) {
+            ignored += 1;
+            continue;
+        }
+        collect_outcome(
+            candidates_from_fill(account.id, &fill, ptax).await?,
+            &mut candidates,
+            &mut pending_conversion,
+            &mut ignored,
+        );
+    }
+    if unpaired > 0 {
+        warnings.push(format!(
+            "{unpaired} movimento(s) de compra/venda na conta funding (OKX Pay) sem a contrapartida na API; a quantidade é alinhada pelo ajuste automático."
+        ));
+    }
+
+    for order in &fiat_deposits_page.items {
+        let deposits = deposits_page
+            .items
+            .iter()
+            .map(|d| (d.ccy.as_str(), d.amt.as_str(), d.ts.as_str()));
+        if fiat_order_already_listed(order, deposits) {
+            ignored += 1;
+            continue;
+        }
+        collect_outcome(
+            candidate_from_fiat(account.id, order, true),
+            &mut candidates,
+            &mut pending_conversion,
+            &mut ignored,
+        );
+    }
+    for order in &fiat_withdrawals_page.items {
+        let withdrawals = withdrawals_page
+            .items
+            .iter()
+            .map(|w| (w.ccy.as_str(), w.amt.as_str(), w.ts.as_str()));
+        if fiat_order_already_listed(order, withdrawals) {
+            ignored += 1;
+            continue;
+        }
+        collect_outcome(
+            candidate_from_fiat(account.id, order, false),
             &mut candidates,
             &mut pending_conversion,
             &mut ignored,
@@ -218,14 +326,39 @@ pub async fn run_with_ptax(
             .then_with(|| left.leg_order.cmp(&right.leg_order))
     });
 
-    let stats = apply_candidates(account.id, candidates, actor).await?;
+    let mut stats = apply_candidates(account.id, candidates, actor).await?;
 
     // Recalcula de forma síncrona antes da conciliação (mesmo com QUEUE_CONNECTION=redis).
     for asset_id in &stats.touched_assets {
         RecalculatePositions { asset_id: *asset_id }.dispatch_sync().await?;
     }
 
-    let reconciliation = reconcile::check(&client, Some(&account)).await?;
+    let before = reconcile::check(&client, Some(&account)).await?;
+
+    // O que a API não conta (ex.: compra pelo OKX Pay sem histórico) vira um ajuste explícito,
+    // para que posição e caixa batam com a OKX. Pendências que se resolvem sozinhas ficam de fora.
+    let waiting: BTreeSet<String> = pending_conversion
+        .iter()
+        .filter(|item| item.kind == "deposit" || item.reason.contains("PTAX"))
+        .flat_map(|item| {
+            let mut currencies = vec![item.currency.clone()];
+            if let Some((base, quote)) = item.inst_id.as_deref().and_then(split_spot_pair) {
+                currencies.extend([base, quote]);
+            }
+            currencies
+        })
+        .collect();
+    let (alignment, aligned) = alignment_candidates(account.id, &before, &waiting, ptax).await?;
+    let reconciliation = if alignment.is_empty() {
+        before
+    } else {
+        let extra = apply_candidates(account.id, alignment, actor).await?;
+        for asset_id in &extra.touched_assets {
+            RecalculatePositions { asset_id: *asset_id }.dispatch_sync().await?;
+        }
+        stats.touched_assets.extend(extra.touched_assets);
+        reconcile::check(&client, Some(&account)).await?
+    };
 
     Ok(OkxSyncReport {
         account_id: account.id,
@@ -239,6 +372,7 @@ pub async fn run_with_ptax(
         pending_conversion,
         warnings,
         touched_assets: stats.touched_assets.into_iter().collect(),
+        aligned,
         reconciliation,
     })
 }
@@ -1097,6 +1231,372 @@ async fn candidate_from_bill(
         fx_rate,
         notes,
     }]))
+}
+
+fn optional_source<T>(
+    label: &str,
+    result: Result<Paginated<T>, OkxError>,
+    warnings: &mut Vec<String>,
+) -> Option<Paginated<T>> {
+    match result {
+        Ok(page) => Some(page),
+        Err(error) => {
+            let warning = format!("{label} indisponível nesta conta OKX ({error}); seguimos sem esses lançamentos.");
+            tracing::warn!(endpoint = label, "{warning}");
+            warnings.push(warning);
+            None
+        }
+    }
+}
+
+fn empty_page<T>() -> Paginated<T> {
+    Paginated {
+        items: Vec::new(),
+        truncated: false,
+    }
+}
+
+/// Conversão vira uma execução spot sintética: o mesmo cálculo de BRL, taxas e contrapartidas dos fills.
+fn fill_from_convert(trade: &ConvertTrade) -> Option<Fill> {
+    if trade.state.trim() != "fullyFilled" || trade.trade_id.trim().is_empty() {
+        return None;
+    }
+    Some(Fill {
+        inst_type: None,
+        inst_id: trade.inst_id.trim().to_uppercase(),
+        trade_id: format!("convert:{}", trade.trade_id.trim()),
+        ord_id: None,
+        bill_id: None,
+        side: trade.side.clone(),
+        fill_px: trade.fill_px.clone(),
+        fill_sz: trade.fill_base_sz.clone(),
+        fee: String::new(),
+        fee_ccy: String::new(),
+        fill_time: Some(trade.ts.clone()),
+        ts: trade.ts.clone(),
+    })
+}
+
+/// Tipos da conta funding que são uma compra ou venda: `[Fiat] Fulfill an order` (117), `Buy` (200)
+/// e `[Convert] Buy/Sell Crypto/Fiat` (272/273, só quando o histórico de conversões não veio).
+fn is_funding_trade(bill_type: &str, converts_available: bool) -> bool {
+    matches!(bill_type, "117" | "200") || (!converts_available && matches!(bill_type, "272" | "273"))
+}
+
+/// Junta os dois lados de uma compra feita na conta funding (mesmo tipo e instante): o que saiu
+/// em BRL/dólar e o cripto que entrou. Devolve as execuções sintéticas e quantos movimentos ficaram sem par.
+fn fills_from_funding_bills(bills: &[FundingBill], converts_available: bool) -> (Vec<Fill>, usize) {
+    let mut groups: std::collections::BTreeMap<(String, String), Vec<&FundingBill>> = Default::default();
+    for bill in bills {
+        let bill_type = bill.bill_type.trim();
+        if is_funding_trade(bill_type, converts_available) && parse_decimal(&bill.bal_chg).is_some_and(|v| !v.is_zero())
+        {
+            groups
+                .entry((bill_type.to_string(), bill.ts.trim().to_string()))
+                .or_default()
+                .push(bill);
+        }
+    }
+
+    let mut fills = Vec::new();
+    let mut unpaired = 0;
+    for ((_, ts), legs) in groups {
+        let is_quote = |bill: &&&FundingBill| {
+            let ccy = bill.ccy.trim().to_uppercase();
+            ccy == "BRL" || is_usd_like(&ccy)
+        };
+        let quotes: Vec<_> = legs.iter().filter(is_quote).collect();
+        let bases: Vec<_> = legs.iter().filter(|bill| !is_quote(bill)).collect();
+        let pair = match (quotes.as_slice(), bases.as_slice()) {
+            ([quote], [base]) => {
+                let quote_chg = parse_decimal(&quote.bal_chg).unwrap_or_default();
+                let base_chg = parse_decimal(&base.bal_chg).unwrap_or_default();
+                (quote_chg.is_sign_negative() != base_chg.is_sign_negative())
+                    .then_some((quote, base, quote_chg, base_chg))
+            }
+            _ => None,
+        };
+        let Some((quote, base, quote_chg, base_chg)) = pair else {
+            unpaired += legs.len();
+            continue;
+        };
+        let size = base_chg.abs();
+        fills.push(Fill {
+            inst_type: None,
+            inst_id: format!("{}-{}", base.ccy.trim().to_uppercase(), quote.ccy.trim().to_uppercase()),
+            trade_id: format!("funding:{}", base.bill_id.trim()),
+            ord_id: None,
+            bill_id: None,
+            side: if base_chg > Decimal::ZERO { "buy" } else { "sell" }.to_string(),
+            fill_px: (quote_chg.abs() / size).round_dp(12).normalize().to_string(),
+            fill_sz: size.normalize().to_string(),
+            fee: String::new(),
+            fee_ccy: String::new(),
+            fill_time: Some(ts.clone()),
+            ts,
+        });
+    }
+    (fills, unpaired)
+}
+
+/// Uma execução sintética (conversão ou compra na funding) que já veio por outra fonte: mesmo
+/// ativo, lado e quantidade (numa execução ou na soma das parciais) em até 2 minutos.
+fn already_executed(candidate: &Fill, known: &[Fill]) -> bool {
+    const WINDOW_MS: i64 = 120_000;
+    let base = |fill: &Fill| split_spot_pair(&fill.inst_id).map(|(base, _)| base);
+    let (Some(ccy), Some(size), Some(ts)) = (
+        base(candidate),
+        parse_decimal(&candidate.fill_sz),
+        fill_timestamp_ms(candidate),
+    ) else {
+        return false;
+    };
+    let nearby: Vec<Decimal> = known
+        .iter()
+        .filter(|fill| {
+            base(fill).as_deref() == Some(ccy.as_str())
+                && fill.side.trim().eq_ignore_ascii_case(candidate.side.trim())
+                && fill_timestamp_ms(fill).is_some_and(|other| (other - ts).abs() <= WINDOW_MS)
+        })
+        .filter_map(|fill| parse_decimal(&fill.fill_sz))
+        .collect();
+    nearby.contains(&size) || (!nearby.is_empty() && nearby.iter().copied().sum::<Decimal>() == size)
+}
+
+/// O mesmo PIX pode aparecer também no histórico de depósitos ou saques da conta funding.
+/// `listed` traz moeda, valor e instante (ms) de cada item desse histórico.
+fn fiat_order_already_listed<'a>(
+    order: &FiatOrder,
+    mut listed: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+) -> bool {
+    let (Some(amount), Some(created)) = (parse_decimal(&order.amt), parse_ms(&order.c_time)) else {
+        return false;
+    };
+    listed.any(|(ccy, amt, ts)| {
+        ccy.trim().eq_ignore_ascii_case(order.ccy.trim())
+            && parse_decimal(amt) == Some(amount)
+            && parse_ms(ts).is_some_and(|ts| (ts - created).abs() <= 86_400_000)
+    })
+}
+
+fn candidate_from_fiat(account_id: i64, order: &FiatOrder, deposit: bool) -> ConversionOutcome {
+    if order.state.trim() != "completed" {
+        return ConversionOutcome::Ignored;
+    }
+    let (Some(timestamp_ms), Some(amount)) = (parse_ms(&order.c_time), parse_positive_decimal(&order.amt)) else {
+        return ConversionOutcome::Ignored;
+    };
+    let Some(trade_date) = date_from_ms(timestamp_ms) else {
+        return ConversionOutcome::Ignored;
+    };
+    let ccy = order.ccy.trim().to_uppercase();
+    let label = if deposit { "fiat_deposit" } else { "fiat_withdrawal" };
+    if ccy != "BRL" {
+        return ConversionOutcome::Pending(PendingConversion {
+            kind: label.to_string(),
+            external_id: order.ord_id.clone(),
+            inst_id: None,
+            trade_date: trade_date.to_string(),
+            currency: ccy,
+            reason: "ordem fiduciária fora de BRL".to_string(),
+        });
+    }
+    let fee = order
+        .fee
+        .as_deref()
+        .and_then(parse_decimal)
+        .map(|fee| fee.abs())
+        .unwrap_or_default();
+    let (kind, gross, fees, notes) = if deposit {
+        (
+            TransactionKind::Contribution,
+            amount,
+            Decimal::ZERO,
+            format!("OKX depósito PIX/fiat BRL #{}", order.ord_id),
+        )
+    } else {
+        (
+            TransactionKind::Withdrawal,
+            amount + fee,
+            fee,
+            format!("OKX saque PIX/fiat BRL #{}", order.ord_id),
+        )
+    };
+    let notes = Some(notes);
+    let content_hash = content_hash(
+        kind,
+        trade_date,
+        None,
+        None,
+        Some(gross),
+        fees,
+        "BRL",
+        None,
+        notes.as_deref(),
+    );
+    ConversionOutcome::Ready(vec![OkxCandidate {
+        timestamp_ms,
+        sort_tiebreaker: format!("{label}:{}", order.ord_id),
+        leg_order: 0,
+        key_hash: okx_key_hash(account_id, label, &order.ord_id),
+        content_hash,
+        asset_symbol: None,
+        kind,
+        trade_date,
+        quantity: None,
+        unit_price: None,
+        gross_amount: Some(gross.round_dp(8)),
+        fees,
+        currency: "BRL".to_string(),
+        fx_rate: None,
+        notes,
+    }])
+}
+
+/// Ajustes que levam o razão ao saldo da OKX. A chave inclui o alvo e o calculado: sync repetido
+/// com o mesmo saldo não duplica, um ajuste apagado à mão não volta enquanto nada mudar, e um
+/// histórico que chega depois do ajuste (gravado após ele no mesmo dia) ganha um ajuste novo.
+async fn alignment_candidates(
+    account_id: i64,
+    report: &ReconciliationReport,
+    waiting: &BTreeSet<String>,
+    ptax: &dyn PtaxProvider,
+) -> laravel::Result<(Vec<OkxCandidate>, Vec<AlignedBalance>)> {
+    let now_ms = laravel::now().timestamp().as_millisecond();
+    let today = crate::services::quotes::local_date(laravel::now().timestamp())?;
+    let prices = crate::services::portfolio::latest_prices().await?;
+
+    let mut candidates = Vec::new();
+    let mut aligned = Vec::new();
+    for item in report.currencies.iter().filter(|item| !item.matches) {
+        if waiting.contains(&item.currency) {
+            continue;
+        }
+        let computed = parse_decimal(&item.computed_quantity).unwrap_or_default();
+        let target = parse_decimal(&item.okx.total).unwrap_or_default();
+        let breakdown = format!(
+            "trading {} + funding {} + earn {}",
+            item.okx.trading, item.okx.funding, item.okx.savings
+        );
+        let (kind, asset_symbol, quantity, unit_price, gross, external, notes, outcome) = match &item.suggestion {
+            Some(SuggestedAdjustment::BalanceAdjustment { delta }) => {
+                let Some(delta) = parse_decimal(delta) else { continue };
+                (
+                    TransactionKind::BalanceAdjustment,
+                    None,
+                    None,
+                    None,
+                    Some(delta.round_dp(8)),
+                    format!("{}:{target}:{delta}", item.currency),
+                    format!(
+                        "Ajuste automático: saldo {} alinhado à OKX ({breakdown}); calculado era {computed}",
+                        item.currency
+                    ),
+                    format!("balance_adjustment {delta}"),
+                )
+            }
+            Some(SuggestedAdjustment::PositionAdjustment { .. }) => {
+                let asset = find_existing_asset(&item.currency).await?;
+                let avg = match &asset {
+                    Some(asset) => current_avg_price(asset.id).await?,
+                    None => None,
+                };
+                let market = asset
+                    .as_ref()
+                    .and_then(|asset| prices.get(&asset.id))
+                    .and_then(|(price, _)| price.to_string().parse::<Decimal>().ok());
+                let usd = if is_usd_like(&item.currency) {
+                    ptax.usd_brl_on(today).await?
+                } else {
+                    None
+                };
+                let price = estimated_cost(computed, target, avg, market.or(usd));
+                (
+                    TransactionKind::PositionAdjustment,
+                    Some(item.currency.clone()),
+                    Some(target),
+                    Some(price.round_dp(8)),
+                    Some((target * price).round_dp(8)),
+                    format!("{}:{target}:{computed}", item.currency),
+                    format!(
+                        "Ajuste automático: posição alinhada à OKX ({breakdown}); calculado era {computed}. Custo estimado, sem histórico na API"
+                    ),
+                    format!("position_adjustment {target}"),
+                )
+            }
+            None => continue,
+        };
+        let notes = Some(notes);
+        let content_hash = content_hash(
+            kind,
+            today,
+            quantity,
+            unit_price,
+            gross,
+            Decimal::ZERO,
+            "BRL",
+            None,
+            notes.as_deref(),
+        );
+        candidates.push(OkxCandidate {
+            timestamp_ms: now_ms,
+            sort_tiebreaker: format!("align:{external}"),
+            leg_order: 0,
+            key_hash: okx_key_hash(account_id, "align", &external),
+            content_hash,
+            asset_symbol,
+            kind,
+            trade_date: today,
+            quantity,
+            unit_price,
+            gross_amount: gross,
+            fees: Decimal::ZERO,
+            currency: "BRL".to_string(),
+            fx_rate: None,
+            notes,
+        });
+        aligned.push(AlignedBalance {
+            currency: item.currency.clone(),
+            okx_total: item.okx.total.clone(),
+            computed_before: item.computed_quantity.clone(),
+            outcome,
+        });
+    }
+    Ok((candidates, aligned))
+}
+
+/// Preço médio do que entra pelo ajuste: o que já havia fica ao PM atual e a diferença ao
+/// preço de mercado (o custo real da compra fora da API é desconhecido).
+fn estimated_cost(computed: Decimal, target: Decimal, avg: Option<Decimal>, market: Option<Decimal>) -> Decimal {
+    let avg = avg.filter(|price| *price > Decimal::ZERO);
+    let market = market.filter(|price| *price > Decimal::ZERO);
+    let delta = target - computed;
+    match (avg, market) {
+        _ if target <= Decimal::ZERO => avg.or(market).unwrap_or_default(),
+        (Some(avg), Some(market)) if delta > Decimal::ZERO && computed > Decimal::ZERO => {
+            (computed * avg + delta * market) / target
+        }
+        (Some(avg), _) => avg,
+        (None, Some(market)) => market,
+        (None, None) => Decimal::ZERO,
+    }
+}
+
+async fn find_existing_asset(symbol: &str) -> laravel::Result<Option<Asset>> {
+    let symbol = symbol.trim().to_uppercase();
+    Asset::query()
+        .filter(db::raw!("upper(symbol) = {symbol}") & Asset::deleted_at.is_null())
+        .first()
+        .await
+}
+
+async fn current_avg_price(asset_id: i64) -> laravel::Result<Option<Decimal>> {
+    let position = PositionDaily::query()
+        .filter(PositionDaily::asset_id.eq(asset_id) & PositionDaily::account_id.is_null())
+        .order_by(PositionDaily::on_date.desc())
+        .first()
+        .await?;
+    Ok(position.and_then(|position| position.avg_price.to_string().parse::<Decimal>().ok()))
 }
 
 /// Busca somente leitura da conta OKX local (nunca escreve no banco; usada em `GET ?live=true`).

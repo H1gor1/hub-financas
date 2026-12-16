@@ -1136,3 +1136,169 @@ async fn pluggy_only_keeps_every_batch_yield_and_file_import_drops_reserve_ones(
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Itens conectados pelo conector "Meu Pluggy": o banco vem do código COMPE ou do nome das contas.
+fn meu_pluggy_snapshot() -> serde_json::Value {
+    let account =
+        |id: &str, item: &str, kind: &str, subtype: &str, name: &str, balance: f64, bank: serde_json::Value| {
+            json!({
+                "account": {
+                    "id": id, "itemId": item, "type": kind, "subtype": subtype, "name": name,
+                    "currencyCode": "BRL", "balance": balance, "bankData": bank
+                },
+                "bills": [], "transactions": []
+            })
+        };
+    json!([
+        {
+            "item_id": "item-inter", "investments": [],
+            "accounts": [
+                account("inter-chk", "item-inter", "BANK", "CHECKING_ACCOUNT", "BANCO EXEMPLO", 205.50,
+                    json!({ "transferNumber": "077/0001/0000001-1" })),
+                account("inter-cc", "item-inter", "CREDIT", "CREDIT_CARD", "GOLD", 76.33, json!(null))
+            ]
+        },
+        {
+            "item_id": "item-nu",
+            "investments": [{
+                "id": "inv-rdb", "itemId": "item-nu", "name": "Caixinha", "type": "FIXED_INCOME",
+                "subtype": "RDB", "currencyCode": "BRL", "balance": 1000.00
+            }],
+            "accounts": [
+                account("nu-chk", "item-nu", "BANK", "CHECKING_ACCOUNT", "Nu Pagamentos S.A. - Instituição de Pagamento", 3.17,
+                    json!({ "hasReservedBalance": true, "reservedBalances": [] })),
+                account("nu-cc", "item-nu", "CREDIT", "CREDIT_CARD", "gold", 525.55, json!(null))
+            ]
+        },
+        {
+            "item_id": "item-mp", "investments": [],
+            "accounts": [
+                account("mp-chk", "item-mp", "BANK", "CHECKING_ACCOUNT", "Conta X", 473.50, json!({
+                    "transferNumber": "323/0001/0000003-3",
+                    "reservedBalances": [{ "name": "Viagem", "identification": "reserva-viagem-0001",
+                                           "availableAmounts": [{ "amount": 1832.90 }] }]
+                }))
+            ]
+        }
+    ])
+}
+
+#[laravel::test]
+async fn meu_pluggy_items_use_the_real_bank_and_readable_names(app: Application) {
+    use app::models::{Account, AccountKind, Institution, InstitutionKind, PluggyItem};
+    use laravel::model::create;
+
+    let _ = &app;
+    let inter = create!(Institution {
+        name: "Inter",
+        kind: InstitutionKind::Bank
+    })
+    .await
+    .unwrap();
+    let aggregator = create!(Institution {
+        name: "MeuPluggy",
+        kind: InstitutionKind::Bank,
+        origin: Origin::ImportPluggy
+    })
+    .await
+    .unwrap();
+    // Conta criada por um sync antigo, com o nome cru da Pluggy, sob "MeuPluggy".
+    let generated = create!(Account {
+        institution_id: aggregator.id,
+        name: "BANCO EXEMPLO",
+        kind: AccountKind::Checking,
+        pluggy_account_id: Some("inter-chk".to_string()),
+        origin: Origin::ImportPluggy
+    })
+    .await
+    .unwrap();
+    // Conta renomeada à mão: fica como está.
+    let edited = create!(Account {
+        institution_id: aggregator.id,
+        name: "Minha conta do MP",
+        kind: AccountKind::Checking,
+        pluggy_account_id: Some("mp-chk".to_string()),
+        origin: Origin::ImportPluggy,
+        manually_edited: true
+    })
+    .await
+    .unwrap();
+    for id in ["item-inter", "item-nu", "item-mp"] {
+        create!(PluggyItem {
+            item_id: id,
+            institution: "MeuPluggy",
+            status: "UPDATED"
+        })
+        .await
+        .unwrap();
+    }
+
+    let snapshots: Vec<providers::pluggy::Snapshot> = serde_json::from_value(meu_pluggy_snapshot()).unwrap();
+    app::services::pluggy::sync::run_from_snapshots(&snapshots, "test")
+        .await
+        .unwrap();
+
+    let item = |id: &'static str| async move {
+        PluggyItem::query()
+            .filter(PluggyItem::item_id.eq(id))
+            .first()
+            .await
+            .unwrap()
+            .unwrap()
+            .institution
+    };
+    assert_eq!(item("item-inter").await, "Inter");
+    assert_eq!(item("item-nu").await, "Nubank");
+    assert_eq!(item("item-mp").await, "Mercado Pago");
+
+    let by_pluggy = |id: &'static str| async move {
+        let account = Account::query()
+            .filter(Account::pluggy_account_id.eq(id) & Account::deleted_at.is_null())
+            .first()
+            .await
+            .unwrap()
+            .unwrap_or_else(|| panic!("conta {id}"));
+        let institution = Institution::find_or_fail(account.institution_id).await.unwrap().name;
+        (account, institution)
+    };
+
+    let (account, institution) = by_pluggy("inter-chk").await;
+    assert_eq!(
+        (account.id, account.name.as_str(), account.institution_id),
+        (generated.id, "Conta Inter", inter.id)
+    );
+    assert_eq!(institution, "Inter");
+    let (account, institution) = by_pluggy("inter-cc").await;
+    assert_eq!((account.name.as_str(), institution.as_str()), ("Cartão Inter", "Inter"));
+    let (account, institution) = by_pluggy("nu-cc").await;
+    assert_eq!(
+        (account.name.as_str(), institution.as_str()),
+        ("Cartão Nubank", "Nubank")
+    );
+    let (account, _) = by_pluggy("nu-chk").await;
+    assert_eq!(account.name, "Conta Nubank");
+
+    let (account, institution) = by_pluggy("mp-chk").await;
+    assert_eq!((account.id, account.name.as_str()), (edited.id, "Minha conta do MP"));
+    assert_eq!(institution, "MeuPluggy", "conta editada à mão não muda de instituição");
+
+    let names: Vec<String> = Account::query()
+        .filter(Account::kind.eq(AccountKind::Savings) & Account::deleted_at.is_null())
+        .get()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|account| account.name)
+        .collect();
+    assert!(names.contains(&"Caixinhas Nubank".to_string()), "{names:?}");
+    assert!(names.contains(&"Cofrinho Viagem".to_string()), "{names:?}");
+    assert_eq!(
+        Institution::query()
+            .filter(Institution::name.eq("MeuPluggy") & Institution::deleted_at.is_null())
+            .count()
+            .await
+            .unwrap(),
+        1,
+        "nenhuma instituição \"MeuPluggy\" nova"
+    );
+}

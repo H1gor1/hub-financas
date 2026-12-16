@@ -174,6 +174,50 @@ pub struct Deposit {
     pub tx_id: Option<String>,
 }
 
+/// Resposta de `GET /api/v5/asset/bills-history` (conta funding, onde caem as compras do OKX Pay/"Comprar cripto").
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FundingBill {
+    pub bill_id: String,
+    pub ccy: String,
+    #[serde(default)]
+    pub bal_chg: String,
+    #[serde(rename = "type", default)]
+    pub bill_type: String,
+    pub ts: String,
+}
+
+/// Resposta de `GET /api/v5/asset/convert/history`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConvertTrade {
+    pub trade_id: String,
+    pub inst_id: String,
+    pub side: String,
+    #[serde(default)]
+    pub fill_px: String,
+    #[serde(default)]
+    pub fill_base_sz: String,
+    #[serde(default)]
+    pub fill_quote_sz: String,
+    #[serde(default)]
+    pub state: String,
+    pub ts: String,
+}
+
+/// Resposta de `GET /api/v5/fiat/deposit-order-history` e `GET /api/v5/fiat/withdrawal-order-history` (PIX etc.).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FiatOrder {
+    pub ord_id: String,
+    pub ccy: String,
+    pub amt: String,
+    #[serde(default)]
+    pub fee: Option<String>,
+    pub state: String,
+    pub c_time: String,
+}
+
 /// Resposta de `GET /api/v5/asset/withdrawal-history`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

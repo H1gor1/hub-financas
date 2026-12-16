@@ -185,6 +185,70 @@ pub fn canonical_institution_key(name: &str) -> String {
     f
 }
 
+/// Bancos conhecidos pelo código COMPE (primeiro trecho do `bankData.transferNumber`).
+const COMPE_BANKS: &[(&str, &str)] = &[
+    ("001", "Banco do Brasil"),
+    ("033", "Santander"),
+    ("077", "Inter"),
+    ("104", "Caixa"),
+    ("208", "BTG Pactual"),
+    ("237", "Bradesco"),
+    ("260", "Nubank"),
+    ("290", "PagBank"),
+    ("323", "Mercado Pago"),
+    ("336", "C6 Bank"),
+    ("341", "Itaú"),
+    ("380", "PicPay"),
+];
+
+/// Conector agregador ("Meu Pluggy"): o nome dele não diz qual é o banco.
+pub fn is_aggregator_name(name: &str) -> bool {
+    let compact: String = fold(name).chars().filter(char::is_ascii_alphanumeric).collect();
+    compact.is_empty() || compact == "pluggy" || compact.contains("meupluggy")
+}
+
+/// Nome de exibição do banco a partir de qualquer nome que o identifique ("BANCO INTER" → "Inter").
+pub fn institution_display_name(name: &str) -> Option<&'static str> {
+    let key = canonical_institution_key(name);
+    COMPE_BANKS
+        .iter()
+        .map(|(_, display)| *display)
+        .find(|display| canonical_institution_key(display) == key)
+}
+
+/// Descobre o banco real de um item Pluggy pelas contas: primeiro o código COMPE de uma conta
+/// bancária, depois o nome comercial ou o nome de alguma conta. Cartões não trazem `bankData`,
+/// por isso o banco vale para o item inteiro.
+pub fn detect_institution(accounts: &[&PluggyAccount]) -> Option<String> {
+    let by_compe = accounts.iter().find_map(|account| {
+        let transfer = account.bank_data.as_ref()?.transfer_number.as_deref()?;
+        let code = transfer.split(['/', '-', ' ']).next()?.trim();
+        let code = format!("{:0>3}", code.trim_start_matches('0'));
+        COMPE_BANKS
+            .iter()
+            .find(|(compe, _)| *compe == code)
+            .map(|(_, name)| (*name).to_string())
+    });
+    by_compe.or_else(|| {
+        accounts
+            .iter()
+            .flat_map(|account| [account.marketing_name.as_deref(), Some(account.name.as_str())])
+            .flatten()
+            .find_map(institution_display_name)
+            .map(str::to_string)
+    })
+}
+
+/// Nome legível de uma conta nova criada pela Pluggy ("Conta Inter", "Cartão Nubank").
+pub fn account_display_name(kind: AccountKind, institution: &str) -> String {
+    let prefix = match kind {
+        AccountKind::CreditCard => "Cartão",
+        AccountKind::Savings => "Poupança",
+        _ => "Conta",
+    };
+    format!("{prefix} {institution}")
+}
+
 /// Extrai tokens significativos (>= 3 chars, sem stopwords bancárias) para comparação textual.
 pub fn significant_tokens(text: &str) -> HashSet<String> {
     fold(text)

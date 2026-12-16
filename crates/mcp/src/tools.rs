@@ -94,7 +94,7 @@ impl Portfolio {
 
 #[tool_router]
 impl Portfolio {
-    /// Patrimônio total, investimentos por classe, caixa por conta, custo, resultado em reais e percentual e ativos sem preço.
+    /// Patrimônio total (investimentos + contas − dívida de cartão), investimentos por classe, saldo por conta, custo, resultado em reais e percentual e ativos sem preço.
     #[tool(annotations(read_only_hint = true))]
     async fn portfolio_summary(&self) -> Result<String, ErrorData> {
         self.query(concat!(include_str!("holdings.sql"), include_str!("summary.sql")), &[])

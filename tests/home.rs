@@ -104,3 +104,151 @@ async fn overview_uses_only_prices_known_by_each_day_and_lists_four_latest_entri
         .equals("transactions.3.trade_date", "2026-01-02")
         .missing("transactions.4");
 }
+
+#[laravel::test]
+async fn total_counts_bank_accounts_and_savings_once_and_subtracts_card_debt(app: Application) {
+    use app::models::{BankMovement, BankMovementKind, MovementStatus, Transaction, TransactionKind};
+
+    let bank = create!(Institution {
+        name: "Banco Exemplo",
+        kind: InstitutionKind::Bank
+    })
+    .await
+    .unwrap();
+    let account = |name: &'static str, kind: AccountKind| async move {
+        create!(Account {
+            name,
+            institution_id: bank.id,
+            kind
+        })
+        .await
+        .unwrap()
+    };
+    let checking = account("Conta Exemplo", AccountKind::Checking).await;
+    let savings = account("Cofrinho Viagem", AccountKind::Savings).await;
+    let card = account("Cartão Exemplo", AccountKind::CreditCard).await;
+    let manual = account("Conta manual", AccountKind::Checking).await;
+
+    // Saldo inicial manual da conta que hoje vem do extrato: não pode somar de novo.
+    create!(Transaction {
+        account_id: checking.id,
+        kind: TransactionKind::InitialBalance,
+        trade_date: date(2026, 11, 1),
+        gross_amount: Decimal::from(5000)
+    })
+    .await
+    .unwrap();
+    create!(Transaction {
+        account_id: manual.id,
+        kind: TransactionKind::Contribution,
+        trade_date: date(2026, 11, 1),
+        gross_amount: Decimal::from(100)
+    })
+    .await
+    .unwrap();
+
+    let movement = |account_id: i64, on, amount: &str, status: MovementStatus, opening: bool, key: &str| {
+        let amount: Decimal = amount.parse().unwrap();
+        let key = key.to_string();
+        async move {
+            create!(BankMovement {
+                account_id,
+                kind: if opening {
+                    BankMovementKind::Adjustment
+                } else {
+                    BankMovementKind::Expense
+                },
+                status,
+                posted_on: on,
+                amount,
+                description_original: "Movimento",
+                description_normalized: "movimento",
+                category: opening.then(|| "opening_balance".to_string()),
+                dedupe_key: key,
+            })
+            .await
+            .unwrap()
+        }
+    };
+    movement(
+        checking.id,
+        date(2026, 11, 9),
+        "300",
+        MovementStatus::Posted,
+        true,
+        "c-open",
+    )
+    .await;
+    movement(
+        checking.id,
+        date(2026, 11, 10),
+        "-94.50",
+        MovementStatus::Posted,
+        false,
+        "c-1",
+    )
+    .await;
+    // Pendente em conta corrente ainda não saiu do saldo.
+    movement(
+        checking.id,
+        date(2026, 11, 11),
+        "-10",
+        MovementStatus::Pending,
+        false,
+        "c-2",
+    )
+    .await;
+    // Cofrinho: um único lançamento de saldo, datado no dia da sincronização.
+    movement(
+        savings.id,
+        date(2026, 12, 15),
+        "7656.19",
+        MovementStatus::Posted,
+        true,
+        "s-open",
+    )
+    .await;
+    movement(card.id, date(2026, 11, 20), "-50", MovementStatus::Posted, false, "k-1").await;
+    // Parcela futura do cartão já é dívida.
+    movement(
+        card.id,
+        date(2027, 1, 10),
+        "-26.33",
+        MovementStatus::Pending,
+        false,
+        "k-2",
+    )
+    .await;
+    let mut deleted = movement(
+        checking.id,
+        date(2026, 11, 12),
+        "-999",
+        MovementStatus::Posted,
+        false,
+        "c-3",
+    )
+    .await;
+    laravel::model::update!(deleted {
+        deleted_at: laravel::now()
+    })
+    .await
+    .unwrap();
+
+    // contas 205,50 + cofrinho 7.656,19 + manual 100 = 7.961,69; cartão −76,33.
+    // O cofrinho e o saldo anterior ao extrato já existiam no primeiro ponto: sem salto na sincronização.
+    via_proxy(app.get("/"))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Overview")
+        .equals("cash", "7961.69")
+        .equals("card_debt", "-76.33")
+        .equals("invested", "0")
+        .equals("total", "7885.36")
+        .equals("history.0.date", "2026-11-01")
+        .equals("history.0.value", "8056.19")
+        .equals("history.1.value", "7961.69")
+        .equals("history.2.value", "7911.69")
+        .equals("history.3.value", "7885.36")
+        .missing("history.4");
+}

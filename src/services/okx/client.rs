@@ -19,8 +19,9 @@ use serde::de::DeserializeOwned;
 
 use super::signing::{format_timestamp, sign_get, validate_read_only_perm};
 use super::types::{
-    AccountConfig, AssetValuation, Bill, Deposit, Fill, FundingBalance, OkxEnvelope, OkxError, OpenPosition, Paginated,
-    SavingsBalance, TradingBalanceAccount, Withdrawal, sanitize_external_text,
+    AccountConfig, AssetValuation, Bill, ConvertTrade, Deposit, FiatOrder, Fill, FundingBalance, FundingBill,
+    OkxEnvelope, OkxError, OpenPosition, Paginated, SavingsBalance, TradingBalanceAccount, Withdrawal,
+    sanitize_external_text,
 };
 use crate::config::services::{Okx, OkxCredentials};
 
@@ -50,6 +51,10 @@ enum ReadOnlyEndpoint {
     BillsArchive,
     DepositHistory,
     WithdrawalHistory,
+    FundingBillsHistory,
+    ConvertHistory,
+    FiatDepositOrders,
+    FiatWithdrawalOrders,
 }
 
 impl ReadOnlyEndpoint {
@@ -66,14 +71,20 @@ impl ReadOnlyEndpoint {
             Self::BillsArchive => "/api/v5/account/bills-archive",
             Self::DepositHistory => "/api/v5/asset/deposit-history",
             Self::WithdrawalHistory => "/api/v5/asset/withdrawal-history",
+            Self::FundingBillsHistory => "/api/v5/asset/bills-history",
+            Self::ConvertHistory => "/api/v5/asset/convert/history",
+            Self::FiatDepositOrders => "/api/v5/fiat/deposit-order-history",
+            Self::FiatWithdrawalOrders => "/api/v5/fiat/withdrawal-order-history",
         }
     }
 
     /// Pausa mínima entre chamadas paginadas fora de `testing` para respeitar os rate limits da OKX v5.
     fn pacing_ms(self) -> u64 {
         match self {
-            // asset-valuation: 1 req/s (folga conservadora).
-            Self::AssetValuation => 1_100,
+            // asset-valuation e asset/bills-history: 1 req/s (folga conservadora).
+            Self::AssetValuation | Self::FundingBillsHistory => 1_100,
+            // fiat/*-order-history: 3 req/s.
+            Self::FiatDepositOrders | Self::FiatWithdrawalOrders => 400,
             // bills / bills-archive: 5 req/2s.
             Self::Bills | Self::BillsArchive => 450,
             // fills-history / balances / deposits / withdrawals: 6–10 req/2s.
@@ -335,6 +346,42 @@ impl VerifiedOkxClient {
             (!withdrawal.ts.is_empty()).then(|| withdrawal.ts.clone())
         })
         .await
+    }
+
+    /// Movimentos da conta funding desde 2021 (paginação reversa por `billId` com `pagingType=2`).
+    pub async fn funding_bills(&self) -> Result<Paginated<FundingBill>, OkxError> {
+        self.fetch_paginated(
+            ReadOnlyEndpoint::FundingBillsHistory,
+            &[("pagingType", "2")],
+            |bill: &FundingBill| (!bill.bill_id.is_empty()).then(|| bill.bill_id.clone()),
+        )
+        .await
+    }
+
+    /// Conversões ("Converter" / compra rápida) com os dois lados da troca (paginação reversa por `ts`).
+    pub async fn convert_history(&self) -> Result<Paginated<ConvertTrade>, OkxError> {
+        self.fetch_paginated(ReadOnlyEndpoint::ConvertHistory, &[], |trade: &ConvertTrade| {
+            (!trade.ts.is_empty()).then(|| trade.ts.clone())
+        })
+        .await
+    }
+
+    /// Depósitos em moeda fiduciária (PIX). A OKX filtra por intervalo, não por cursor:
+    /// lemos a página mais recente (até 100 ordens) e sinalizamos se ela veio cheia.
+    pub async fn fiat_deposits(&self) -> Result<Paginated<FiatOrder>, OkxError> {
+        self.single_page(ReadOnlyEndpoint::FiatDepositOrders).await
+    }
+
+    /// Saques em moeda fiduciária (PIX), com a mesma limitação de `fiat_deposits`.
+    pub async fn fiat_withdrawals(&self) -> Result<Paginated<FiatOrder>, OkxError> {
+        self.single_page(ReadOnlyEndpoint::FiatWithdrawalOrders).await
+    }
+
+    async fn single_page<T: DeserializeOwned>(&self, endpoint: ReadOnlyEndpoint) -> Result<Paginated<T>, OkxError> {
+        let limit = PAGE_LIMIT.to_string();
+        let items: Vec<T> = self.inner.get_json(endpoint, &[("limit", &limit)]).await?;
+        let truncated = items.len() >= PAGE_LIMIT;
+        Ok(Paginated { items, truncated })
     }
 
     async fn fetch_paginated<T: DeserializeOwned>(
