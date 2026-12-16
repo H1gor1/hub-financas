@@ -11,7 +11,7 @@ import SaveButton from '@/components/SaveButton.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { relativeDate } from '@/lib/dashboard';
 import { formatBRL, formatDate, formatSigned } from '@/lib/format';
-import { accountKinds, movementCategories, movementKinds, movementSources } from '@/lib/labels';
+import { accountKinds, movementCategories, movementKinds, movementSources, openingBalanceTitle } from '@/lib/labels';
 import { showSaved } from '@/lib/motion';
 import { money, valuesHidden } from '@/lib/privacy';
 import { notify } from '@/lib/toast';
@@ -158,6 +158,18 @@ function submitSearch() {
 }
 
 // Edição de movimentação selecionada
+const kindByAccount = computed(() => new Map(props.accounts.map((a) => [a.account_id, a.account_kind])));
+
+function isOpening(m: Movement): boolean {
+    return m.category === 'opening_balance';
+}
+
+function movementTitle(m: Movement): string {
+    return isOpening(m)
+        ? openingBalanceTitle(m.description_normalized, kindByAccount.value.get(m.account_id))
+        : m.description_normalized;
+}
+
 const selected = ref<Movement | null>(null);
 const confirmingDelete = ref(false);
 const deleting = ref(false);
@@ -581,7 +593,7 @@ function formatCycleLabel(cycle: string): string {
                             <Initials :name="m.counterparty ?? m.description_normalized" />
                             <span class="record-name">
                                 <strong class="flex flex-wrap items-center gap-1.5">
-                                    <span>{{ m.description_normalized }}</span>
+                                    <span>{{ movementTitle(m) }}</span>
                                     <span
                                         v-if="m.installment_number && m.installment_total"
                                         class="rounded-full bg-control px-2 py-0.5 text-[11px] font-medium text-secondary"
@@ -595,13 +607,22 @@ function formatCycleLabel(cycle: string): string {
                                         Pendente
                                     </span>
                                     <span
-                                        v-if="m.is_internal_transfer"
+                                        v-if="isOpening(m)"
+                                        class="rounded-full bg-control px-2 py-0.5 text-[11px] font-medium text-secondary"
+                                    >
+                                        Saldo
+                                    </span>
+                                    <span
+                                        v-else-if="m.is_internal_transfer"
                                         class="rounded-full bg-control px-2 py-0.5 text-[11px] font-medium text-secondary"
                                     >
                                         {{ m.transfer_group_id ? 'Transf. pareada' : 'Transf. interna' }}
                                     </span>
                                 </strong>
-                                <small>
+                                <small v-if="isOpening(m)">
+                                    Já estava na conta antes do histórico · {{ movementSources[m.source] ?? m.source }}
+                                </small>
+                                <small v-else>
                                     {{
                                         m.category
                                             ? (movementCategories[m.category] ?? m.category)
@@ -617,16 +638,22 @@ function formatCycleLabel(cycle: string): string {
                                 <strong
                                     class="num"
                                     :class="
-                                        m.is_internal_transfer
+                                        m.is_internal_transfer || isOpening(m)
                                             ? 'text-secondary'
                                             : !m.amount.startsWith('-')
                                               ? 'text-positive'
                                               : ''
                                     "
                                 >
-                                    {{ money(formatSigned(m.amount, 'money')) }}
+                                    {{
+                                        isOpening(m)
+                                            ? money(formatBRL(m.amount))
+                                            : money(formatSigned(m.amount, 'money'))
+                                    }}
                                 </strong>
-                                <small>{{ relativeDate(m.posted_on, today) }}</small>
+                                <small>{{
+                                    isOpening(m) ? 'saldo de partida' : relativeDate(m.posted_on, today)
+                                }}</small>
                             </span>
                         </button>
                     </li>
@@ -656,7 +683,15 @@ function formatCycleLabel(cycle: string): string {
         </template>
 
         <!-- Diálogo de detalhes e edição -->
-        <PanelDialog v-if="selected" title="Detalhes da movimentação" @close="closeMovement">
+        <PanelDialog
+            v-if="selected"
+            :title="isOpening(selected) ? movementTitle(selected) : 'Detalhes da movimentação'"
+            @close="closeMovement"
+        >
+            <p v-if="isOpening(selected)" class="mb-4 text-sm leading-relaxed text-secondary">
+                É o dinheiro que já estava na conta antes do período que o banco envia. Não é uma entrada nova: o
+                Patrimônio usa este valor só para o saldo bater com o banco.
+            </p>
             <dl class="details mb-6">
                 <dt>Data</dt>
                 <dd>{{ formatDate(selected.posted_on) }}</dd>

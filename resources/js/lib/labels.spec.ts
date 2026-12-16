@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { transactionLabels } from './dashboard';
+import { openingBalanceTitle } from './labels';
 
 describe('rótulos da lista de transações', () => {
     it.each([
@@ -33,5 +34,14 @@ describe('rótulos da lista de transações', () => {
             title: 'Resgate · CDB',
             subtitle: 'Corretora',
         });
+    });
+});
+
+describe('saldo de abertura nas movimentações', () => {
+    it('mostra caixinha como saldo e conta como saldo anterior ao histórico', () => {
+        const pluggy = 'Saldo inicial (anterior ao histórico)';
+        expect(openingBalanceTitle(pluggy, 'savings')).toBe('Saldo da caixinha');
+        expect(openingBalanceTitle(pluggy, 'checking')).toBe('Saldo anterior ao histórico');
+        expect(openingBalanceTitle('Meu ajuste', 'savings')).toBe('Meu ajuste');
     });
 });

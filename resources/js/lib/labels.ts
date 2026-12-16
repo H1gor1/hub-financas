@@ -130,6 +130,17 @@ export const movementCategories: Record<string, string> = {
     other: 'Outros',
 };
 
+const PLUGGY_OPENING_LABEL = 'Saldo inicial (anterior ao histórico)';
+
+/**
+ * Saldo de abertura (categoria `opening_balance`): é o que já havia antes do histórico, não dinheiro
+ * entrando hoje. Em cofrinho/caixinha é o próprio saldo. Descrição editada à mão é respeitada.
+ */
+export function openingBalanceTitle(description: string, accountKind: string | undefined): string {
+    if (description !== PLUGGY_OPENING_LABEL) return description;
+    return accountKind === 'savings' ? 'Saldo da caixinha' : 'Saldo anterior ao histórico';
+}
+
 export const importStatuses: Record<string, string> = {
     preview: 'Prévia',
     confirmed: 'Confirmada',
