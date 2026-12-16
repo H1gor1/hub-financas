@@ -15,6 +15,7 @@ export interface Account {
     currency: string;
     kind: string;
     notes: string | null;
+    origin?: string;
 }
 
 export interface AccountWithBalance extends Account {
@@ -87,6 +88,52 @@ export function sumDecimals(values: string[]): string {
     const whole = padded.slice(0, -scale);
     const frac = padded.slice(-scale).replace(/0+$/, '');
     return `${negative ? '-' : ''}${frac ? `${whole}.${frac}` : whole}`;
+}
+
+/** Um ativo dentro de uma conta (ex.: BTC na OKX Pay), avaliado pela última cotação. */
+export interface AccountHolding {
+    account_id: number;
+    asset_id: number;
+    symbol: string;
+    name: string;
+    class: string;
+    logo_url: string | null;
+    quantity: string;
+    market_value: string | null;
+}
+
+/**
+ * Saldo exibido por conta: o dinheiro mais o valor de mercado das moedas da carteira cripto em reais.
+ * Carteira só com cripto (ex.: OKX Pay) passa a ter saldo em vez de "Sem saldo". Corretora fica só
+ * com o dinheiro (ações são investimento, não saldo) e conta em outra moeda não recebe valor em reais.
+ */
+export function withHoldings(
+    balances: Record<string, string>,
+    holdings: AccountHolding[],
+    accounts: Account[],
+): Record<string, string> {
+    const wallets = new Set(
+        accounts
+            .filter((account) => account.kind === 'crypto' && account.currency.toUpperCase() === 'BRL')
+            .map((account) => account.id),
+    );
+    const merged: Record<string, string> = { ...balances };
+    for (const holding of holdings) {
+        if (holding.market_value === null || !wallets.has(holding.account_id)) continue;
+        const key = String(holding.account_id);
+        merged[key] = sumDecimals([merged[key] ?? '0', holding.market_value]);
+    }
+    return merged;
+}
+
+/** Carteira cripto cujo saldo de moedas o usuário informa (a conta da API da OKX é da sincronização). */
+export function takesReportedCoins(account: Account): boolean {
+    return account.kind === 'crypto' && account.origin !== 'import_okx';
+}
+
+/** Conta onde o saldo de moedas é informado à mão (carteira cripto sem integração). */
+export function defaultAccountKind(institutionKind: string | undefined): string {
+    return institutionKind === 'exchange' || institutionKind === 'wallet' ? 'crypto' : 'checking';
 }
 
 export function groupAccountsByInstitution(

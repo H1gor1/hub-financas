@@ -1,8 +1,8 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    account_balances, accounts, asset_logos, assets, bank_movements, connection_syncs, connections, imports,
-    institutions, meal_card_entries, meal_cards, okx, okx_syncs, overview, portfolio, portfolio_exports,
+    account_balances, account_holdings, accounts, asset_logos, assets, bank_movements, connection_syncs, connections,
+    imports, institutions, meal_card_entries, meal_cards, okx, okx_syncs, overview, portfolio, portfolio_exports,
     portfolio_status, quotes, statement_import_confirmations, statement_imports, statement_transfers, statements,
     transactions,
 };
@@ -19,6 +19,7 @@ pub fn routes(route: &mut Router) {
     route.patch("/accounts/{account}", accounts::update);
     route.delete("/accounts/{account}", accounts::destroy);
     route.post("/accounts/{account}/balance", account_balances::store);
+    route.post("/accounts/{account}/holdings", account_holdings::store);
 
     route.get("/meal-cards", meal_cards::index);
     route.post("/meal-cards", meal_cards::store);

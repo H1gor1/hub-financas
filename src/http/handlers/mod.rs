@@ -1,4 +1,5 @@
 pub mod account_balances;
+pub mod account_holdings;
 pub mod accounts;
 pub mod asset_logos;
 pub mod assets;

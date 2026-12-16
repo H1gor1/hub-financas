@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vite-plus/test';
 
 import {
+    defaultAccountKind,
     diffFields,
     filterAssets,
     groupAccountsByInstitution,
     groupAssetsByClass,
     sumDecimals,
     summarizeAccounts,
+    takesReportedCoins,
     type Account,
     type Asset,
     type Institution,
+    withHoldings,
 } from './catalog';
 
 const makeInstitution = (overrides: Partial<Institution> = {}): Institution => ({
@@ -162,5 +165,67 @@ describe('diffFields', () => {
             name: 'Banco Inter',
             notes: 'Principal',
         });
+    });
+});
+
+describe('withHoldings', () => {
+    const holding = (account_id: number, market_value: string | null) => ({
+        account_id,
+        asset_id: 1,
+        symbol: 'BTC',
+        name: 'Bitcoin',
+        class: 'crypto',
+        logo_url: null,
+        quantity: '0.01',
+        market_value,
+    });
+
+    const account = (id: number, kind: string, currency = 'BRL') => ({
+        id,
+        institution_id: 1,
+        name: `Conta ${id}`,
+        currency,
+        kind,
+        notes: null,
+    });
+    const wallets = [account(1, 'crypto'), account(2, 'crypto'), account(3, 'crypto')];
+
+    it('soma o valor das moedas ao dinheiro da conta e cria saldo para carteira só com cripto', () => {
+        expect(
+            withHoldings({ '1': '0.55' }, [holding(1, '100.45'), holding(2, '3000'), holding(2, '50.5')], wallets),
+        ).toEqual({
+            '1': '101',
+            '2': '3050.5',
+        });
+    });
+
+    it('ignora moeda ainda sem cotação', () => {
+        expect(withHoldings({}, [holding(3, null)], wallets)).toEqual({});
+    });
+
+    it('não soma ações da corretora nem valor em reais em conta de outra moeda', () => {
+        const accounts = [account(4, 'brokerage'), account(5, 'crypto', 'USD')];
+        expect(withHoldings({ '4': '10', '5': '2' }, [holding(4, '5000'), holding(5, '300')], accounts)).toEqual({
+            '4': '10',
+            '5': '2',
+        });
+    });
+});
+
+describe('takesReportedCoins', () => {
+    it('aceita carteira cripto manual e deixa a conta da API da OKX para a sincronização', () => {
+        const base = { id: 1, institution_id: 1, name: 'OKX', currency: 'BRL', kind: 'crypto', notes: null };
+        expect(takesReportedCoins({ ...base, origin: 'manual' })).toBe(true);
+        expect(takesReportedCoins({ ...base, origin: 'import_okx' })).toBe(false);
+        expect(takesReportedCoins({ ...base, kind: 'checking', origin: 'manual' })).toBe(false);
+    });
+});
+
+describe('defaultAccountKind', () => {
+    it('sugere carteira cripto em exchange e carteira digital', () => {
+        expect(defaultAccountKind('exchange')).toBe('crypto');
+        expect(defaultAccountKind('wallet')).toBe('crypto');
+        expect(defaultAccountKind('bank')).toBe('checking');
+        expect(defaultAccountKind(undefined)).toBe('checking');
     });
 });

@@ -4,7 +4,7 @@
 //! Sinais: `initial_balance` e `contribution` somam, `withdrawal` subtrai (os três guardam o
 //! valor positivo) e `balance_adjustment` guarda a diferença já com sinal.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::db;
 use laravel::model::create;
@@ -52,6 +52,40 @@ pub async fn all() -> laravel::Result<BTreeMap<i64, Decimal>> {
         balances.insert(row.try_get("account_id")?, balance.normalized());
     }
     Ok(balances)
+}
+
+/// Saldo que as telas mostram para cada conta: conta com extrato (`bank_movements`) usa só o
+/// extrato; as demais usam os lançamentos de caixa. Cartão soma o lançado e o pendente
+/// (parcelas futuras já são dívida). Assim a mesma conta nunca entra duas vezes.
+#[derive(Debug, Default)]
+pub struct Current {
+    pub by_account: BTreeMap<i64, Decimal>,
+    /// Contas cujo saldo vem do extrato: "Informar saldo real" não mexeria nelas.
+    pub from_statement: BTreeSet<i64>,
+}
+
+pub async fn current() -> laravel::Result<Current> {
+    let mut by_account = all().await?;
+    let mut from_statement = BTreeSet::new();
+    let rows = db::query!(
+        "SELECT m.account_id,
+                COALESCE(sum(m.amount) FILTER (WHERE m.status = 'posted' OR a.kind = 'credit_card'), 0) AS balance
+         FROM bank_movements m JOIN accounts a ON a.id = m.account_id
+         WHERE m.deleted_at IS NULL
+         GROUP BY m.account_id"
+    )
+    .select()
+    .await?;
+    for row in rows {
+        let account_id: i64 = row.try_get("account_id")?;
+        let balance: Decimal = row.try_get("balance")?;
+        by_account.insert(account_id, balance.normalized());
+        from_statement.insert(account_id);
+    }
+    Ok(Current {
+        by_account,
+        from_statement,
+    })
 }
 
 /// Grava o movimento como lançamento novo. Devolve `None` quando não há nada a lançar
