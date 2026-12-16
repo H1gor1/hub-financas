@@ -291,6 +291,98 @@ Para restaurar em produção, pare web, worker e agendador e restaure em um banc
 
 Se precisar voltar ao binário anterior e o esquema ainda for compatível, pare as três unidades do app, aplique a tag local à imagem do SHA anterior e inicie as unidades. Se o esquema mudou de forma incompatível, use o backup pré-migração e restaure em um banco vazio antes de subir o binário anterior. Se precisar desativar o deploy, retire apenas o bloco do Patrimônio do Caddy, valide e recarregue. Pare e retire os cinco Quadlets do app, banco e Redis do diretório do systemd de usuário e rode `daemon-reload`. Preserve os volumes para recuperação e mantenha o Authelia caso atenda outros sites.
 
+## Túnel WireGuard e Firecrawl no notebook
+
+O Firecrawl (raspagem e busca) e o SearXNG rodam no notebook `serverlocal`, ligado à VM por um túnel WireGuard próprio (`10.77.0.0/24`). A VM é `10.77.0.1` e escuta a UDP `51820`. O notebook é `10.77.0.2`, fica atrás de NAT com IP dinâmico e disca para a VM. A API do Firecrawl não tem autenticação, então só é alcançável pelo túnel: nenhuma porta é publicada no notebook e, na VM, a `wg0` fica na zona `drop` do firewalld, de modo que o notebook não consegue abrir conexão nova para a VM.
+
+```text
+worker (rede patrimonio-egress) ──► VM wg0 10.77.0.1 ══ UDP 51820 ══► container wg 10.77.0.2 ──► api :3002
+                                                                       (mesmo netns)      ├─► playwright-service, redis, rabbitmq, nuq-postgres
+                                                                                          └─► searxng :8080 (só rede do Docker)
+```
+
+No notebook nada é instalado no sistema: o WireGuard roda no container `wg` (imagem `procustodibus/wireguard`, só `NET_ADMIN`, sem `privileged`), que usa o módulo `wireguard` do kernel Debian (carregado sozinho ao criar a interface). O `api` do Firecrawl usa o netns desse container (`network_mode: service:wg`). Os arquivos-modelo estão em [`deploy/wireguard/`](deploy/wireguard) e [`deploy/notebook/`](deploy/notebook).
+
+### 1. VM Oracle
+
+```bash
+sudo dnf install -y wireguard-tools
+sudo install -d -m 700 /etc/wireguard
+# chave privada sem passar pelo terminal; a pública vai para o notebook
+sudo sh -c 'umask 077; wg genkey > /etc/wireguard/vm.key; wg pubkey < /etc/wireguard/vm.key > /etc/wireguard/vm.pub'
+sudo cat /etc/wireguard/vm.pub
+```
+
+Copie `deploy/wireguard/vm-wg0.conf.example` para `/etc/wireguard/wg0.conf` (root, `chmod 600`) e troque `<CHAVE_PUBLICA_DO_NOTEBOOK>` (passo 2). A chave privada entra pelo `PostUp`, então o `wg0.conf` não guarda segredo.
+
+```bash
+sudo firewall-cmd --permanent --zone=public --add-port=51820/udp
+sudo firewall-cmd --permanent --zone=drop --add-interface=wg0
+sudo firewall-cmd --reload
+sudo systemctl enable --now wg-quick@wg0
+```
+
+Na OCI, a Security List da sub-rede precisa de uma regra de entrada UDP `51820` vinda de `0.0.0.0/0` (sem custo).
+
+### 2. Notebook `serverlocal`
+
+Sem `sudo`: basta o usuário estar no grupo `docker`.
+
+```bash
+mkdir -p ~/patrimonio-notebook/wireguard ~/patrimonio-notebook/searxng
+cd ~/patrimonio-notebook
+# do repositório: docker-compose.yml, .env.example, searxng/settings.yml.example, wireguard/wg0.conf.example
+cp searxng/settings.yml.example searxng/settings.yml
+cp wireguard/wg0.conf.example wireguard/wg0.conf && chmod 600 wireguard/wg0.conf
+cp .env.example .env && chmod 600 .env      # troque os três valores por aleatórios
+
+# chave do notebook gerada com o próprio container (sem instalar wireguard-tools)
+img=$(grep -m1 'procustodibus/wireguard' docker-compose.yml | awk '{print $2}')
+(umask 077; docker run --rm --entrypoint wg "$img" genkey > wireguard/notebook.key)
+docker run --rm -i --entrypoint wg "$img" pubkey < wireguard/notebook.key > wireguard/notebook.pub
+cat wireguard/notebook.pub
+```
+
+No `wireguard/wg0.conf`, troque `<CHAVE_PUBLICA_DA_VM>` e `<IP_PUBLICO_DA_VM>`. O IP vai numérico, para o túnel subir mesmo se o DNS ainda não estiver pronto depois de uma queda de energia. O `PostUp` também aplica, dentro do netns do container, a regra que só aceita a porta `3002` vinda de `10.77.0.1` pela `wg0`.
+
+```bash
+docker compose config -q      # valida o arquivo e o .env
+docker compose up -d
+docker compose ps             # todos "healthy" em uns 2 minutos
+```
+
+As imagens vêm prontas do GHCR/Docker Hub com tag e digest fixos (nada é compilado no notebook). Os limites de memória somam 3.712 MiB e a concorrência fica em 1 worker da fila e 2 páginas do navegador. Todos os serviços usam `restart: unless-stopped` e o serviço `docker` está habilitado no boot, então tudo volta sozinho depois de uma queda de energia; o túnel é refeito pelo `PersistentKeepalive` quando o Wi-Fi conectar.
+
+### 3. Conferir
+
+Na VM:
+
+```bash
+sudo wg show                                                        # "latest handshake" de segundos atrás
+curl -s -o /dev/null -w '%{http_code}\n' http://10.77.0.2:3002/     # 200
+curl -s -X POST http://10.77.0.2:3002/v2/scrape -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.com","formats":["markdown"],"onlyMainContent":true}'
+curl -s -X POST http://10.77.0.2:3002/v2/search -H 'Content-Type: application/json' \
+  -d '{"query":"tesouro direto taxas","limit":3}'
+podman exec patrimonio-worker curl -s -o /dev/null -w '%{http_code}\n' http://10.77.0.2:3002/   # 200
+```
+
+O worker alcança o túnel porque também está na rede `patrimonio-egress`: no Podman rootless (pasta), a conexão sai como um socket do próprio usuário na VM e segue a rota do host para a `wg0`. Containers só na `patrimonio-internal` (`internal=true`: banco, Redis, MCP) recebem `Network unreachable`, como deve ser.
+
+No notebook:
+
+```bash
+ss -ltnp | grep 3002 || echo 'nada escuta 3002 no host'
+docker compose exec wg nc -z -w 4 10.77.0.1 22 || echo 'notebook não abre conexão para a VM (esperado)'
+docker stats --no-stream
+```
+
+### Quando algo der errado
+
+- **`api` "unhealthy" depois de reiniciar só o `wg`** (por exemplo `docker restart patrimonio-notebook-wg-1`): o `api` ficou preso no netns antigo. Rode `docker compose up -d --force-recreate api`. Pelo `docker compose`, o `api` é reiniciado junto automaticamente (`depends_on.restart`).
+- **Sem handshake:** confira a regra UDP `51820` na Security List da OCI, `sudo firewall-cmd --zone=public --list-ports` na VM e `docker compose logs wg` no notebook.
+- **Tailscale do notebook:** só desligue depois de confirmar o `ping -c 3 10.77.0.2` e o `curl` acima a partir da VM.
+
 ## MCP opcional para consultas privadas
 
 O binário `patrimonio-mcp` vem na mesma imagem do app. O [SDK rmcp](https://docs.rs/rmcp/3.15.0/rmcp/) serve [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) em `/mcp`. O token dá acesso à carteira inteira. Use apenas em clientes confiáveis, com HTTPS. Não há ordens, alterações ou recomendações de investimento.
