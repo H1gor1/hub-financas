@@ -322,3 +322,28 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://patrimonio.higorlino.dev/mcp
 | `system_status` | Última execução por job e cota por provedor. |
 
 Para os testes de integração, use um cluster PostgreSQL descartável sem a role, com `DATABASE_URL` de administrador apontando para um banco vazio. Rode `cargo run -- migrate` e `MCP_TEST_DATABASE_URL="$DATABASE_URL" cargo test -p patrimonio-mcp -- --include-ignored`. A CI executa esses testes separadamente. As fixtures e a criação da role ficam em transações revertidas ao desconectar.
+
+## Pluggy Open Finance
+
+Crie uma aplicação no [Dashboard Pluggy](https://dashboard.pluggy.ai), habilite os produtos de dados e guarde o Client ID e o Client Secret. Em desenvolvimento, preencha `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` no `.env` local ignorado pelo Git, com permissão `0600`. Nunca use o prefixo `VITE_` nessas variáveis. Aplique a migração com `cargo run -- migrate`.
+
+Em produção, crie os segredos com o usuário do Podman a partir de arquivos privados. O Podman rejeita segredos vazios. Se a integração estiver desativada, omita os segredos e o drop-in.
+
+```sh
+podman secret create patrimonio-pluggy-client-id /caminho/privado/pluggy-client-id
+podman secret create patrimonio-pluggy-client-secret /caminho/privado/pluggy-client-secret
+mkdir -p ~/.config/containers/systemd/patrimonio-web.container.d
+cat > ~/.config/containers/systemd/patrimonio-web.container.d/pluggy.conf <<'CONF'
+[Container]
+Secret=patrimonio-pluggy-client-id,type=env,target=PLUGGY_CLIENT_ID
+Secret=patrimonio-pluggy-client-secret,type=env,target=PLUGGY_CLIENT_SECRET
+CONF
+systemctl --user daemon-reload
+systemctl --user restart patrimonio-web.service
+```
+
+Configure `APP_URL` com o endereço HTTPS externo do Patrimônio. Cadastre o domínio em [Allowed Connect domains](https://docs.pluggy.ai/pt/docs/security/connect-allowed-domains). Para a [volta do aplicativo do banco](https://docs.pluggy.ai/pt/docs/connect-widget/oauth-support), o servidor usa `/connections?retorno=pluggy` nessa origem. A Pluggy não aceita localhost como retorno. O [SDK oficial](https://docs.pluggy.ai/pt/docs/connect-widget/environments) vem no bundle via npm. Se houver CSP no proxy, inclua `https://connect.pluggy.ai` em `frame-src`. A versão instalada injeta estilos na página, o que exige permitir estilos inline em `style-src` e, quando definido, em `style-src-elem`. Mantenha scripts restritos à origem do app e evite que terceiros incorporem o Patrimônio com `frame-ancestors 'none'`.
+
+Em **Mais opções → Conexões**, clique em **Conectar banco** e autorize no app da instituição. **Atualizar no banco** abre o widget para o mesmo item. **Consultar status** relê a última sincronização na Pluggy. Para um item existente, copie o `itemId` em **Applications → Demo → Connected Items** da mesma aplicação e use **Já tenho um item na Pluggy**. Vincule cada item do [Meu Pluggy](https://docs.pluggy.ai/pt/docs/guides/meu-pluggy-personal-use) dessa forma. Nesse plano a sincronização é automática, sem atualização manual nem listagem global.
+
+Execute `cargo run -- pluggy:dump` na raiz do projeto com as credenciais e o banco local configurados. O comando reúne os itens cadastrados e os disponíveis em `GET /v2/items`. A listagem depende de habilitação pela Pluggy. Em caso de HTTP 403, o comando avisa e coleta somente os cadastrados. Cada execução grava um JSON privado em `.superpowers/sdd/fase-3/pluggy-dump/` com contas, transações, faturas de cartões e investimentos. Os dados brutos podem incluir documentos e identificadores pessoais. Não compartilhe nem versione o arquivo. A coleta não grava movimentações no livro-razão.

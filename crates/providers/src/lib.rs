@@ -1,6 +1,7 @@
 pub mod brapi;
 pub mod coingecko;
 pub mod http;
+pub mod pluggy;
 pub mod ptax;
 
 use jiff::civil::Date;

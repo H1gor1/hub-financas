@@ -103,3 +103,44 @@ fn non_empty(value: Option<&str>) -> Option<String> {
     let trimmed = value?.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
+
+#[derive(Clone, Section)]
+pub struct Pluggy {
+    #[env("APP_URL")]
+    app_url: Option<String>,
+    #[env("PLUGGY_CLIENT_ID")]
+    client_id: Option<String>,
+    #[env("PLUGGY_CLIENT_SECRET")]
+    secret: Option<String>,
+}
+
+impl Pluggy {
+    pub fn oauth_return(&self) -> Option<String> {
+        let url = providers::http::Url::parse(self.app_url.as_deref()?).ok()?;
+        if url.scheme() != "https" || matches!(url.host_str()?, "localhost" | "127.0.0.1" | "[::1]") {
+            return None;
+        }
+        Some(url.join("/connections?retorno=pluggy").ok()?.to_string())
+    }
+
+    pub fn is_configured(&self) -> bool {
+        self.client_id.as_deref().is_some_and(|id| !id.trim().is_empty())
+            && self.secret.as_deref().is_some_and(|secret| !secret.trim().is_empty())
+    }
+
+    pub(crate) fn client<T: providers::pluggy::Transport>(&self, transport: T) -> Option<providers::pluggy::Client<T>> {
+        Some(providers::pluggy::Client::new(
+            transport,
+            non_empty(self.client_id.as_deref())?,
+            non_empty(self.secret.as_deref())?,
+        ))
+    }
+}
+
+impl fmt::Debug for Pluggy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Pluggy")
+            .field("configured", &self.is_configured())
+            .finish()
+    }
+}

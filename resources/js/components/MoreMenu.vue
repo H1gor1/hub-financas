@@ -5,6 +5,7 @@ import PanelDialog from './PanelDialog.vue';
 
 const links = [
     { href: '/accounts', label: 'Contas e instituições' },
+    { href: '/connections', label: 'Conexões' },
     { href: '/assets', label: 'Ativos' },
     { href: '/imports', label: 'Importar planilhas da B3' },
     { href: '/imports/review', label: 'Revisar importações' },

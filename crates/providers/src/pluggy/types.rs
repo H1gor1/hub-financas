@@ -1,0 +1,190 @@
+use crate::{
+    ProviderError,
+    http::{exact_decimal, optional_decimal},
+};
+use jiff::{Timestamp, civil::Date};
+use rust_decimal::Decimal;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub id: String,
+    pub connector: Option<Connector>,
+    pub status: String,
+    pub last_updated_at: Option<Timestamp>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Connector {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub is_open_finance: bool,
+}
+
+#[derive(Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum AccountType {
+    Bank,
+    Credit,
+}
+
+#[derive(Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AccountSubtype {
+    CheckingAccount,
+    SavingsAccount,
+    CreditCard,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: String,
+    pub item_id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: AccountType,
+    pub subtype: AccountSubtype,
+    pub currency_code: String,
+    #[serde(deserialize_with = "exact_decimal")]
+    pub balance: Decimal,
+}
+
+#[derive(Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Direction {
+    Debit,
+    Credit,
+}
+
+#[derive(Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Status {
+    Posted,
+    Pending,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Transaction {
+    pub id: String,
+    pub account_id: String,
+    pub provider_id: Option<String>,
+    pub date: Timestamp,
+    pub description: String,
+    pub description_raw: Option<String>,
+    pub currency_code: String,
+    #[serde(deserialize_with = "exact_decimal")]
+    pub amount: Decimal,
+    #[serde(default, deserialize_with = "optional_decimal")]
+    pub amount_in_account_currency: Option<Decimal>,
+    #[serde(rename = "type")]
+    pub direction: Option<Direction>,
+    pub status: Option<Status>,
+    pub credit_card_metadata: Option<CreditCardMetadata>,
+    pub payment_data: Option<PaymentData>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditCardMetadata {
+    pub installment_number: Option<u32>,
+    pub total_installments: Option<u32>,
+    pub bill_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentData {
+    pub payer: Option<Participant>,
+    pub receiver: Option<Participant>,
+    pub payment_method: Option<String>,
+    pub reason: Option<String>,
+    pub reference_number: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Participant {
+    pub name: Option<String>,
+    pub account_number: Option<String>,
+    pub branch_number: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bill {
+    pub id: String,
+    pub due_date: Timestamp,
+    pub total_amount_currency_code: String,
+    #[serde(deserialize_with = "exact_decimal")]
+    pub total_amount: Decimal,
+    #[serde(default, deserialize_with = "optional_decimal")]
+    pub minimum_payment_amount: Option<Decimal>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Investment {
+    pub id: String,
+    pub item_id: String,
+    pub name: String,
+    pub code: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub subtype: Option<String>,
+    pub currency_code: String,
+    #[serde(deserialize_with = "exact_decimal")]
+    pub balance: Decimal,
+    #[serde(default, deserialize_with = "optional_decimal")]
+    pub quantity: Option<Decimal>,
+}
+
+pub struct ImportedEntry {
+    pub date: Date,
+    pub amount: Decimal,
+    pub currency: String,
+    pub description: String,
+    pub external_id: String,
+    pub installment_number: Option<u32>,
+    pub total_installments: Option<u32>,
+    pub bill_id: Option<String>,
+    pub account_type: AccountType,
+    pub status: Option<Status>,
+}
+
+/// BANK já expressa o fluxo do titular. CREDIT expressa a variação da dívida
+/// (compra positiva, pagamento negativo), portanto invertemos o sinal uma vez.
+pub fn imported_entry(account: &Account, transaction: &Transaction) -> Result<ImportedEntry, ProviderError> {
+    if transaction.account_id != account.id {
+        return Err(ProviderError::Decode("conta divergente"));
+    }
+    let amount = match transaction.amount_in_account_currency {
+        Some(value) => value,
+        None if transaction.currency_code == account.currency_code => transaction.amount,
+        None => return Err(ProviderError::Decode("valor sem conversão para a moeda da conta")),
+    };
+    let card = transaction.credit_card_metadata.as_ref();
+    Ok(ImportedEntry {
+        date: transaction
+            .date
+            .in_tz("America/Sao_Paulo")
+            .map_err(|_| ProviderError::Decode("fuso horário"))?
+            .date(),
+        amount: match account.kind {
+            AccountType::Bank => amount,
+            AccountType::Credit => -amount,
+        },
+        currency: account.currency_code.clone(),
+        description: transaction.description.clone(),
+        external_id: transaction.id.clone(),
+        installment_number: card.and_then(|c| c.installment_number),
+        total_installments: card.and_then(|c| c.total_installments),
+        bill_id: card.and_then(|c| c.bill_id.clone()),
+        account_type: account.kind,
+        status: transaction.status,
+    })
+}
