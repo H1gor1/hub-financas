@@ -77,8 +77,55 @@ async fn brapi_applies_initial_and_recent_history_only_to_open_positions(app: Ap
     let quota = quota().await;
     assert_eq!(quota.used, 2);
     assert_eq!(quota.limit_total, Some(1000));
-    assert_eq!(quota.remaining, Some(842));
-    assert_eq!(quota.reset_at, Some(stamp("2026-12-28T00:00:00Z")));
+    assert_eq!(quota.remaining, Some(998));
+    assert_eq!(quota.reset_at, Some(stamp("2027-01-01T03:00:00Z")));
+}
+
+#[laravel::test(app = configured)]
+async fn brapi_keeps_saving_assets_when_a_short_window_has_only_thirteen_calls_left(app: Application) {
+    app.travel_to(stamp(NOW));
+    create!(ApiQuota {
+        provider: "brapi",
+        cycle: "2026-12-14T13:59:00",
+        used: 7,
+        limit_total: 20,
+        remaining: 13,
+        reset_at: stamp("2026-12-14T14:01:00Z"),
+    })
+    .await
+    .unwrap();
+    assert_eq!(app::services::quotes::brapi::budget().await.unwrap().remaining, 993);
+
+    let mut http = client::fake().prevent_stray_requests();
+    for (index, symbol) in ["AAA3", "BBB3", "CCC3", "DDD3", "EEE3", "FFF3", "GGG3", "HHH3"]
+        .iter()
+        .enumerate()
+    {
+        asset(symbol, AssetClass::Stock, PriceSource::Brapi, 1).await;
+        http = http.with(
+            &format!("brapi.example/api/quote/{symbol}*"),
+            client::response()
+                .header("RateLimit-Limit", "20")
+                .header("RateLimit-Remaining", &(13 - index).to_string())
+                .header("RateLimit-Reset", "60")
+                .json(brapi_response(symbol)),
+        );
+    }
+
+    app.job(SyncBrapiQuotes { force: false }).await.assert_succeeded();
+    http.assert_sent_count(8);
+    assert_eq!(Price::query().count().await.unwrap(), 8);
+    assert_eq!(IntradayQuote::query().count().await.unwrap(), 8);
+    let run = last_run("sync_brapi_quotes").await;
+    assert_eq!(run.stats["saved"], 8);
+    assert!(run.error.is_none());
+    let quota = quota().await;
+    assert_eq!(quota.used, 15);
+    assert_eq!(quota.limit_total, Some(1_000));
+    assert_eq!(quota.remaining, Some(985));
+
+    app.travel_to(stamp("2027-01-01T03:00:00Z"));
+    assert_eq!(app::services::quotes::brapi::budget().await.unwrap().remaining, 1_000);
 }
 
 #[laravel::test(app = configured)]
@@ -119,7 +166,7 @@ async fn brapi_respects_reserve_and_manual_confirmation(app: Application) {
     asset("BBB3", AssetClass::Stock, PriceSource::Brapi, 1).await;
     create!(ApiQuota {
         provider: "brapi",
-        cycle: "fixture",
+        cycle: "2026-12",
         used: 799,
         limit_total: 1000,
         remaining: 201,
@@ -526,4 +573,20 @@ async fn portfolio_status_only_shares_latest_sync_counts_with_proxy_user(app: Ap
     assert_eq!(body["okx"]["pending"], 1);
     assert_eq!(body["okx"]["status"], "running");
     assert!(!body.to_string().contains("private"));
+
+    create!(JobRun {
+        job: "sync_brapi_quotes",
+        stats: json!({
+            "progress": {"current": 3, "total": 8, "asset": "Ativo Exemplo", "extra": "private"},
+        }),
+    })
+    .await
+    .unwrap();
+    let response = via_proxy(app.get("/portfolio/status")).await;
+    let body: serde_json::Value = response.json();
+    assert_eq!(body["quotes"]["status"], "running");
+    assert_eq!(
+        body["quotes"]["progress"],
+        json!({"current": 3, "total": 8, "asset": "Ativo Exemplo"})
+    );
 }

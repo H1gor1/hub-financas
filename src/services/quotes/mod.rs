@@ -3,7 +3,6 @@ pub mod coingecko;
 pub mod ptax;
 
 use std::collections::BTreeMap;
-use std::future::Future;
 
 use laravel::db::{self, values};
 use laravel::http::client;
@@ -68,9 +67,12 @@ impl SyncReport {
     }
 }
 
-async fn tracked(name: &'static str, work: impl Future<Output = laravel::Result<SyncReport>>) -> laravel::Result<()> {
+async fn tracked(
+    name: &'static str,
+    work: impl AsyncFnOnce(&mut JobRun) -> laravel::Result<SyncReport>,
+) -> laravel::Result<()> {
     let mut run = create!(JobRun { job: name }).await?;
-    let (status, error, stats) = match work.await {
+    let (status, error, stats) = match work(&mut run).await {
         Ok(report) => {
             let status = if report.saved == 0 && !report.failed_symbols.is_empty() {
                 JobStatus::Failed

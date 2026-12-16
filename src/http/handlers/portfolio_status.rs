@@ -19,11 +19,16 @@ pub(super) async fn snapshot() -> laravel::Result<Value> {
     let quotes = latest("sync_brapi_quotes").await?;
     let okx = latest("sync_okx").await?;
 
-    // Só contagens e estados conhecidos. Os relatórios incluem identificadores externos e erros de provedores.
+    // Os relatórios incluem identificadores externos e erros de provedores.
     Ok(json!({
         "quotes": quotes.map(|run| json!({
             "id": run.id,
             "status": run.status,
+            "progress": run.stats["progress"]["asset"].as_str().and_then(|asset| Some(json!({
+                "current": run.stats["progress"]["current"].as_u64()?,
+                "total": run.stats["progress"]["total"].as_u64()?,
+                "asset": asset,
+            }))),
             "saved": run.stats["saved"].as_u64().unwrap_or_default(),
             "failed": run.stats["failed_symbols"].as_object().map_or(0, |items| items.len()),
             "notice": match run.stats["notice"].as_str() {

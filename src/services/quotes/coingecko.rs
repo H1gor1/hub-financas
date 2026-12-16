@@ -16,7 +16,7 @@ use crate::models::{Asset, AssetClass, MarketSource, Price, PriceSource};
 use crate::services::logos;
 
 pub async fn sync() -> laravel::Result<()> {
-    tracked("sync_coingecko_quotes", async {
+    tracked("sync_coingecko_quotes", async |_| {
         let Some(client) = configured_client() else {
             return Ok(SyncReport::notice("CoinGecko não configurado"));
         };
@@ -29,7 +29,7 @@ pub async fn sync() -> laravel::Result<()> {
 }
 
 pub async fn sync_logos() -> laravel::Result<()> {
-    tracked("sync_coingecko_logos", async {
+    tracked("sync_coingecko_logos", async |_| {
         let Some(client) = configured_client() else {
             return Ok(SyncReport::notice("CoinGecko não configurado"));
         };

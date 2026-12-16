@@ -97,7 +97,7 @@ async fn decodes_brapi_logourl_and_camel_case_alias() {
             base_url: "https://example.test/api".into(),
             token: "fixture".into(),
         };
-        let attempt = client.fetch_ticker("PETR4", BrapiRange::Recent, now).await.unwrap();
+        let attempt = client.fetch_ticker("PETR4", BrapiRange::Recent, || now).await.unwrap();
         let quote = attempt.quote.unwrap();
         assert_eq!(
             quote.logo_url.as_deref(),

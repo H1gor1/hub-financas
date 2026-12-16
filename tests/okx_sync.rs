@@ -1195,6 +1195,22 @@ async fn http_routes_require_proxy_auth_and_dispatch_sync_job(app: Application) 
     queue.assert_pushed::<SyncOkx>();
 }
 
+#[laravel::test(app = app_with_okx)]
+async fn manual_okx_sync_requires_proxy_auth_and_throttles_repeat_requests(app: Application) {
+    let path = "/integrations/okx/syncs";
+    app.post(path).await.assert_unauthorized();
+    let queue = queue::fake();
+    via_proxy(app.post(path))
+        .json(json!({}))
+        .await
+        .assert_redirect_to("/portfolio");
+    via_proxy(app.post(path))
+        .json(json!({}))
+        .await
+        .assert_invalid(&["sync"]);
+    queue.assert_pushed_times::<SyncOkx>(1);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn fake_full_okx_session(
     fills: serde_json::Value,
