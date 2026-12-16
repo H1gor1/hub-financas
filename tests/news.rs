@@ -187,6 +187,45 @@ async fn ri_pages_keep_a_snapshot_only_when_content_changes_and_record_blocks(ap
 }
 
 #[laravel::test(app = configured)]
+async fn internal_source_saved_outside_the_form_is_never_fetched(app: Application) {
+    source("Metadata", "http://169.254.169.254/opc/v2/instance/", None).await;
+    let http = client::fake()
+        .with("10.77.0.2:3002/v2/search", search(&[]))
+        .prevent_stray_requests();
+
+    app.job(SyncNews).await.assert_succeeded();
+
+    http.assert_nothing_sent();
+    let saved = NewsSource::query().first().await.unwrap().unwrap();
+    assert_eq!(
+        saved.last_error.as_deref(),
+        Some("O endereço não aponta para um site público")
+    );
+    assert_eq!(last_run().await.stats["failures"]["Metadata"], "Endereço inválido");
+}
+
+#[laravel::test(app = configured)]
+async fn oversized_robots_txt_is_read_only_up_to_the_limit(app: Application) {
+    source("RI", "https://ri.example/comunicados", None).await;
+    let robots = format!(
+        "User-agent: *\nDisallow: /privado\n{}\nUser-agent: *\nDisallow: /comunicados\n",
+        "#".repeat(600 * 1024)
+    );
+    let _http = client::fake()
+        .with("10.77.0.2:3002/v2/scrape", scraped(ARTICLE))
+        .with("ri.example/robots.txt", robots.as_str())
+        .prevent_stray_requests();
+
+    app.job(SyncNews).await.assert_succeeded();
+
+    assert_eq!(
+        last_run().await.stats["sources_changed"],
+        1,
+        "regra depois de 512 KiB é ignorada"
+    );
+}
+
+#[laravel::test(app = configured)]
 async fn news_page_filters_by_asset_and_manages_sources(app: Application) {
     app.get("/news").await.assert_unauthorized();
     let petr = asset("PETR4", AssetClass::Stock, 1).await;

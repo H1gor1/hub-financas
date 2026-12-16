@@ -11,9 +11,12 @@ use laravel::db;
 use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::stream::StreamExt;
 use laravel::time::{SignedDuration, Timestamp};
 use providers::ProviderError;
-use providers::firecrawl::{FirecrawlClient, Page, SearchHit, Transport, extractive_summary, url_key};
+use providers::firecrawl::{
+    FirecrawlClient, Page, SearchHit, Transport, extractive_summary, public_ip, public_web_url, url_key,
+};
 use providers::http::{Response, Url};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -33,33 +36,106 @@ const HITS_PER_ASSET: u8 = 3;
 const SUMMARY_CHARS: usize = 400;
 const MAX_SNAPSHOT_CHARS: usize = 100_000;
 
-struct Http(client::Client);
+/// Teto da resposta da API do Firecrawl (a página em Markdown vem dentro dela).
+const MAX_API_BYTES: usize = 8 * 1024 * 1024;
+/// O RFC 9309 pede ler ao menos 500 KiB do `robots.txt`; o resto é ignorado.
+const MAX_ROBOTS_BYTES: usize = 512 * 1024;
+
+/// `api` fala com o Firecrawl (IP privado pelo WireGuard). `web` é o GET do `robots.txt` que sai
+/// direto da VM: só conecta em IP público e só segue redirecionamento para domínio público, o que
+/// cobre o metadata da nuvem, a rede interna e o DNS rebinding.
+struct Http {
+    api: client::Client,
+    web: client::Client,
+}
 
 impl Http {
     fn new() -> Self {
-        Self(client::Client::new().configure_transport(|transport| {
+        use client::reqwest::redirect::Policy;
+        let api = client::Client::new().configure_transport(|transport| {
             transport
                 .connect_timeout(std::time::Duration::from_secs(4))
-                .redirect(client::reqwest::redirect::Policy::limited(3))
-        }))
+                .redirect(Policy::none())
+        });
+        let web = client::Client::new().configure_transport(|transport| {
+            transport
+                .connect_timeout(std::time::Duration::from_secs(4))
+                .dns_resolver(std::sync::Arc::new(PublicDns))
+                .redirect(Policy::custom(|attempt| {
+                    if attempt.previous().len() >= 3 {
+                        attempt.error("redirecionamentos demais")
+                    } else if public_web_url(attempt.url().as_str()) {
+                        attempt.follow()
+                    } else {
+                        attempt.stop()
+                    }
+                }))
+        });
+        Self { api, web }
     }
 }
 
 impl Transport for Http {
     async fn send(&self, url: Url, body: Option<&Value>) -> Result<Response<Vec<u8>>, ProviderError> {
-        let request = match body {
-            Some(data) => self.0.post(url.as_str()).json(data),
-            None => self.0.get(url.as_str()),
-        };
         // O Firecrawl corta cada leitura em 45 s; a folga cobre a resposta voltar pelo túnel.
-        let response = request
-            .timeout(60.seconds())
+        let (request, deadline, max_bytes) = match body {
+            Some(data) => (self.api.post(url.as_str()).json(data), 60, MAX_API_BYTES),
+            None => (self.web.get(url.as_str()), 10, MAX_ROBOTS_BYTES),
+        };
+        let deadline = std::time::Duration::from_secs(deadline);
+        let read = async {
+            let response = request.timeout(deadline).stream().await.ok()?;
+            let (status, headers) = (response.status(), response.headers().clone());
+            let mut body = Vec::new();
+            let mut chunks = response.chunks();
+            while let Some(chunk) = chunks.next().await {
+                let chunk = chunk.ok()?;
+                let room = max_bytes - body.len();
+                body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                if body.len() >= max_bytes {
+                    break;
+                }
+            }
+            let mut wire = Response::new(body);
+            *wire.status_mut() = status;
+            *wire.headers_mut() = headers;
+            Some(wire)
+        };
+        // O timeout do pedido vale por espera de pedaço; este limita a leitura inteira.
+        tokio::time::timeout(deadline, read)
             .await
-            .map_err(|_| ProviderError::Transport)?;
-        let mut wire = Response::new(response.bytes().to_vec());
-        *wire.status_mut() = response.status();
-        *wire.headers_mut() = response.headers().clone();
-        Ok(wire)
+            .ok()
+            .flatten()
+            .ok_or(ProviderError::Transport)
+    }
+}
+
+/// Resolve o nome e recusa a conexão se algum endereço não for público.
+struct PublicDns;
+
+impl client::reqwest::dns::Resolve for PublicDns {
+    fn resolve(&self, name: client::reqwest::dns::Name) -> client::reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            if addrs.is_empty() || !addrs.iter().all(|addr| public_ip(addr.ip())) {
+                return Err(format!("{host} não aponta para a internet pública").into());
+            }
+            Ok(Box::new(addrs.into_iter()) as client::reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// Antes de pedir ao Firecrawl (na rede de casa) que leia uma página: o nome não pode resolver
+/// para rede interna. Sem resposta do DNS aqui, a decisão fica com o Firecrawl.
+async fn resolves_publicly(url: &str) -> bool {
+    let Some(host) = Url::parse(url).ok().and_then(|url| url.host_str().map(str::to_owned)) else {
+        return false;
+    };
+    let lookup = tokio::time::timeout(std::time::Duration::from_secs(3), tokio::net::lookup_host((host, 0)));
+    match lookup.await {
+        Ok(Ok(addrs)) => addrs.into_iter().all(|addr| public_ip(addr.ip())),
+        _ => true,
     }
 }
 
@@ -234,6 +310,10 @@ async fn store_hit(
         report.duplicates += 1;
         return Ok(Ok(()));
     }
+    if !resolves_publicly(&hit.url).await {
+        report.fail(&host(&hit.url), &ProviderError::Url);
+        return Ok(Ok(()));
+    }
     let snippet = hit.description.clone().unwrap_or_default();
     let mut page = None;
     if client.robots_allow(&hit.url).await.unwrap_or(false) {
@@ -291,6 +371,15 @@ async fn check_source(
     report: &mut Report,
 ) -> laravel::Result<Result<(), Offline>> {
     let now = laravel::now().timestamp();
+    if !public_web_url(&source.url) || !resolves_publicly(&source.url).await {
+        report.fail(&source.label, &ProviderError::Url);
+        update!(source {
+            last_checked_at: now,
+            last_error: "O endereço não aponta para um site público",
+        })
+        .await?;
+        return Ok(Ok(()));
+    }
     if !client.robots_allow(&source.url).await.unwrap_or(false) {
         report.skipped_by_robots += 1;
         update!(source {
