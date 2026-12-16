@@ -46,6 +46,8 @@ pub struct Account {
     pub item_id: String,
     pub name: String,
     #[serde(default)]
+    pub marketing_name: Option<String>,
+    #[serde(default)]
     pub number: Option<String>,
     #[serde(rename = "type")]
     pub kind: AccountType,
@@ -62,6 +64,9 @@ pub struct Account {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct BankData {
+    /// `COMPE/agência/conta` (ex.: `077/0001/1234567-8`): o código COMPE identifica o banco real.
+    #[serde(default)]
+    pub transfer_number: Option<String>,
     #[serde(default, deserialize_with = "optional_decimal")]
     pub closing_balance: Option<Decimal>,
     #[serde(default)]

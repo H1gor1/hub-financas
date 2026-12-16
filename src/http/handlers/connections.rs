@@ -1,7 +1,7 @@
 use crate::{
     config::services::Pluggy,
     models::{JobRun, PluggyItem},
-    services::pluggy,
+    services::pluggy::{self, matching::is_aggregator_name},
 };
 use laravel::{
     config::Section,
@@ -47,12 +47,15 @@ pub async fn store(config: Section<Pluggy>, Valid(input): Valid<Connection>) -> 
     };
     let id = item.id;
     let institution = item.connector.map(|c| c.name).unwrap_or_else(|| "Instituição".into());
+    // "Meu Pluggy" não diz qual é o banco; a sincronização descobre e não deve ser desfeita aqui.
+    let aggregator = is_aggregator_name(&institution);
     let status = item.status;
     let sync = item.last_updated_at;
     db::query!(
         "INSERT INTO pluggy_items (item_id,institution,status,last_sync)
                 VALUES ({id},{institution},{status},{sync})
-                ON CONFLICT (item_id) DO UPDATE SET institution=EXCLUDED.institution,
+                ON CONFLICT (item_id) DO UPDATE SET
+                institution=CASE WHEN {aggregator} THEN pluggy_items.institution ELSE EXCLUDED.institution END,
                 status=EXCLUDED.status,last_sync=EXCLUDED.last_sync"
     )
     .statement()
