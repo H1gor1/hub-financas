@@ -6,6 +6,7 @@
 pub mod b3;
 mod hash;
 pub mod normalize;
+pub mod statements;
 mod xlsx;
 
 use std::collections::BTreeMap;

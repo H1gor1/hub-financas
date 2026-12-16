@@ -69,6 +69,7 @@ pub async fn store(input: ValidRequest<NewImport>) -> laravel::Result<Redirect> 
         }
         ImportKind::B3Position => preview::positions(upload).await?,
         ImportKind::Cotahist => invalid!(kind => "COTAHIST entra na fase 2."),
+        ImportKind::BankStatement => invalid!(kind => "Use a tela de extratos bancários para este formato."),
     };
 
     match batch {

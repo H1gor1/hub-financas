@@ -1,4 +1,8 @@
-use crate::{config::services::Pluggy, models::PluggyItem, services::pluggy};
+use crate::{
+    config::services::Pluggy,
+    models::{JobRun, PluggyItem},
+    services::pluggy,
+};
 use laravel::{
     config::Section,
     db,
@@ -14,9 +18,14 @@ pub async fn index(config: Section<Pluggy>) -> laravel::Result<Page> {
         .order_by(PluggyItem::id)
         .get()
         .await?;
+    let last_sync_job = JobRun::query()
+        .filter(JobRun::job.eq("sync_pluggy"))
+        .order_by(JobRun::id.desc())
+        .first()
+        .await?;
     Ok(inertia::render(
         "Connections/Index",
-        props! { connections, configured => config.is_configured() },
+        props! { connections, configured => config.is_configured(), last_sync_job },
     ))
 }
 

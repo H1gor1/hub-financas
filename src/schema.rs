@@ -4,7 +4,16 @@ use laravel::db::schema::Blueprint;
 use laravel::db::{AssertSqlSafe, Transaction};
 
 /// De onde veio um registro. Regra: o que é `manual` vence o que é importado.
-pub const ORIGINS: [&str; 6] = ["import_b3", "import_cotahist", "import_okx", "manual", "api", "system"];
+pub const ORIGINS: [&str; 8] = [
+    "import_b3",
+    "import_cotahist",
+    "import_okx",
+    "import_statement",
+    "import_pluggy",
+    "manual",
+    "api",
+    "system",
+];
 
 /// Colunas de toda tabela editável: origem, marca de edição manual, campos travados e exclusão lógica.
 ///

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useForm } from '@inertiajs/vue3';
+import { Link, useForm } from '@inertiajs/vue3';
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import type { PluggyConnect } from 'pluggy-connect-sdk';
 import AppLayout from '@/layouts/AppLayout.vue';
@@ -13,7 +13,25 @@ interface Connection {
     status: string;
     last_sync: string | null;
 }
-defineProps<{ configured: boolean; connections: Connection[] }>();
+
+interface SyncJobRun {
+    id: number;
+    status: string;
+    started_at: string;
+    finished_at: string | null;
+    error: string | null;
+    stats: {
+        status?: string;
+        items_synced?: number;
+        accounts_synced?: number;
+        inserted?: number;
+        updated?: number;
+        matched_existing?: number;
+        pending_count?: number;
+    };
+}
+
+defineProps<{ configured: boolean; connections: Connection[]; last_sync_job: SyncJobRun | null }>();
 const labels: Record<string, string> = {
     UPDATED: 'Atualizada',
     UPDATING: 'Atualizando',
@@ -28,6 +46,8 @@ const date = new Intl.DateTimeFormat('pt-BR', {
     timeZone: 'America/Sao_Paulo',
 });
 const form = useForm({ item_id: '' });
+const syncForm = useForm({ item_id: '' as string | null });
+const syncingTarget = ref<string>('');
 const manual = ref('');
 const busy = ref('');
 let widget: PluggyConnect | undefined;
@@ -53,6 +73,26 @@ function save(id: string) {
         },
         onError: () => notify(form.errors.item_id ?? 'Falha ao consultar o item.', 'error'),
     });
+}
+
+function syncConnections(id?: string) {
+    syncingTarget.value = id ?? 'all';
+    syncForm
+        .transform(() => (id ? { item_id: id } : {}))
+        .post('/connections/syncs', {
+            preserveScroll: true,
+            onSuccess: () => notify('Sincronização Pluggy concluída.'),
+            onError: () =>
+                notify(
+                    (syncForm.errors as Record<string, string>).sync ??
+                        syncForm.errors.item_id ??
+                        'Não foi possível iniciar a sincronização.',
+                    'error',
+                ),
+            onFinish: () => {
+                syncingTarget.value = '';
+            },
+        });
 }
 
 async function connect(id?: string) {
@@ -118,19 +158,58 @@ onBeforeUnmount(() => {
                     Escolha o banco no Pluggy Connect e autorize o compartilhamento no app do banco. O Patrimônio não
                     recebe sua senha.
                 </p>
-                <button
-                    v-if="configured"
-                    class="primary-action mt-6"
-                    :disabled="!!busy || form.processing"
-                    @click="connect()"
-                >
-                    <LoadingSpinner v-if="busy === 'new'" />Conectar banco
-                </button>
+                <div v-if="configured" class="mt-6 flex flex-wrap items-center gap-3">
+                    <button
+                        type="button"
+                        class="primary-action"
+                        :disabled="!!busy || form.processing || syncForm.processing"
+                        @click="connect()"
+                    >
+                        <LoadingSpinner v-if="busy === 'new'" />Conectar banco
+                    </button>
+                    <button
+                        v-if="connections.length"
+                        type="button"
+                        class="btn h-[49px] bg-hero-control text-hero-text"
+                        :disabled="!!busy || form.processing || syncForm.processing"
+                        :aria-busy="(syncForm.processing && syncingTarget === 'all') || undefined"
+                        @click="syncConnections()"
+                    >
+                        <LoadingSpinner v-if="syncForm.processing && syncingTarget === 'all'" />
+                        <span aria-live="polite">{{
+                            syncForm.processing && syncingTarget === 'all' ? 'Atualizando…' : 'Atualizar'
+                        }}</span>
+                    </button>
+                    <Link href="/statements" class="btn h-[49px] bg-hero-control text-hero-text">Ver extratos</Link>
+                </div>
                 <p v-else class="mt-5 font-semibold">
                     Configure as credenciais da Pluggy no servidor para conectar um banco.
                 </p>
             </div>
+            <div
+                v-if="last_sync_job"
+                class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-divider px-5 py-3.5 text-sm"
+            >
+                <div>
+                    <span class="font-medium">Última coleta Pluggy:</span>
+                    <span class="ml-1.5 text-secondary">
+                        {{ date.format(new Date(last_sync_job.finished_at ?? last_sync_job.started_at)) }}
+                    </span>
+                    <template
+                        v-if="last_sync_job.status === 'succeeded' && last_sync_job.stats?.items_synced !== undefined"
+                    >
+                        <span class="ml-2 text-positive">
+                            {{ last_sync_job.stats.inserted ?? 0 }} novo(s) ·
+                            {{ last_sync_job.stats.matched_existing ?? 0 }} conciliado(s) com arquivos
+                        </span>
+                    </template>
+                    <span v-else-if="last_sync_job.error" class="ml-2 text-negative">{{ last_sync_job.error }}</span>
+                </div>
+            </div>
             <p v-if="form.errors.item_id" role="alert" class="text-negative">{{ form.errors.item_id }}</p>
+            <p v-if="(syncForm.errors as Record<string, string>).sync" role="alert" class="text-negative">
+                {{ (syncForm.errors as Record<string, string>).sync }}
+            </p>
             <article v-for="item in connections" :key="item.item_id" class="rounded-2xl border border-divider p-5">
                 <div class="flex items-center gap-3">
                     <Initials :name="item.institution" />
@@ -149,10 +228,30 @@ onBeforeUnmount(() => {
                     }}
                 </p>
                 <div v-if="configured" class="flex flex-wrap gap-2">
-                    <button class="btn btn-action" :disabled="!!busy || form.processing" @click="connect(item.item_id)">
-                        <LoadingSpinner v-if="busy === item.item_id" />Atualizar no banco
+                    <button
+                        type="button"
+                        class="btn btn-action"
+                        :disabled="!!busy || form.processing || syncForm.processing"
+                        :aria-busy="(syncForm.processing && syncingTarget === item.item_id) || undefined"
+                        @click="syncConnections(item.item_id)"
+                    >
+                        <LoadingSpinner v-if="syncForm.processing && syncingTarget === item.item_id" />
+                        {{ syncForm.processing && syncingTarget === item.item_id ? 'Atualizando…' : 'Atualizar' }}
                     </button>
-                    <button class="btn bg-control" :disabled="!!busy || form.processing" @click="save(item.item_id)">
+                    <button
+                        type="button"
+                        class="btn bg-control"
+                        :disabled="!!busy || form.processing || syncForm.processing"
+                        @click="connect(item.item_id)"
+                    >
+                        <LoadingSpinner v-if="busy === item.item_id" />Reautorizar no banco
+                    </button>
+                    <button
+                        type="button"
+                        class="btn bg-control"
+                        :disabled="!!busy || form.processing || syncForm.processing"
+                        @click="save(item.item_id)"
+                    >
                         <LoadingSpinner v-if="form.processing && form.item_id === item.item_id" />Consultar status
                     </button>
                 </div>

@@ -45,12 +45,25 @@ pub struct Account {
     pub id: String,
     pub item_id: String,
     pub name: String,
+    #[serde(default)]
+    pub number: Option<String>,
     #[serde(rename = "type")]
     pub kind: AccountType,
     pub subtype: AccountSubtype,
     pub currency_code: String,
     #[serde(deserialize_with = "exact_decimal")]
     pub balance: Decimal,
+    #[serde(default)]
+    pub credit_data: Option<CreditData>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditData {
+    #[serde(default, deserialize_with = "optional_decimal")]
+    pub credit_limit: Option<Decimal>,
+    #[serde(default)]
+    pub brand: Option<String>,
 }
 
 #[derive(Deserialize, PartialEq, Eq, Clone, Copy, Debug)]

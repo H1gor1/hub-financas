@@ -37,7 +37,7 @@ pub async fn confirm(batch: ImportBatch, actor: &str) -> laravel::Result<()> {
                 save_snapshots(&batch, rows).await?;
                 BTreeSet::new()
             }
-            ImportKind::Cotahist => BTreeSet::new(),
+            ImportKind::Cotahist | ImportKind::BankStatement => BTreeSet::new(),
         };
 
         update!(batch {
