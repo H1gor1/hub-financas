@@ -239,10 +239,13 @@ pub async fn cash(accounts: &[Account]) -> laravel::Result<Cash> {
 }
 
 /// Valor de mercado das posições em contas fora do patrimônio (ex.: cripto numa carteira de terceiros).
-pub async fn excluded_investments(accounts: &[Account]) -> laravel::Result<Decimal> {
-    let excluded: BTreeSet<i64> = accounts
-        .iter()
-        .filter(|account| account.excluded_from_net_worth)
+/// Conta apagada entra também: a posição dela segue no consolidado, como no histórico e no MCP.
+pub async fn excluded_investments() -> laravel::Result<Decimal> {
+    let excluded: BTreeSet<i64> = Account::query()
+        .filter(Account::excluded_from_net_worth.eq(true))
+        .get()
+        .await?
+        .into_iter()
         .map(|account| account.id)
         .collect();
     if excluded.is_empty() {

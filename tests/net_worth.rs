@@ -190,3 +190,48 @@ async fn new_manual_account_can_start_outside_the_net_worth(app: Application) {
         [("Dinheiro da Ana".to_string(), true), ("Minha".to_string(), false)]
     );
 }
+
+#[laravel::test]
+async fn deleted_marked_account_stays_out_like_in_the_history(app: Application) {
+    let wallet = account("Carteira da Ana", AccountKind::Crypto, true).await;
+    let usdt = create!(Asset {
+        symbol: "USDT",
+        name: "Tether",
+        class: AssetClass::Crypto,
+        currency: "USD",
+        price_source: PriceSource::Coingecko
+    })
+    .await
+    .unwrap();
+    create!(Price {
+        asset_id: usdt.id,
+        on_date: date(2026, 1, 2),
+        close: "5.50".parse::<Decimal>().unwrap(),
+        currency: "BRL",
+        source: MarketSource::Coingecko,
+        fetched_at: laravel::now(),
+    })
+    .await
+    .unwrap();
+    via_proxy(app.post(format!("/accounts/{}/holdings", wallet.id)))
+        .json(json!({ "symbol": "USDT", "quantity": "100" }))
+        .await
+        .assert_redirect();
+    via_proxy(app.delete(format!("/accounts/{}", wallet.id)))
+        .await
+        .assert_redirect();
+
+    // A posição segue no consolidado; a marca continua valendo para o total, como no histórico e no MCP.
+    via_proxy(app.get("/"))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("invested", "0")
+        .equals("total", "0")
+        .equals("history.0.value", "0");
+
+    via_proxy(app.put(format!("/accounts/{}/net-worth", wallet.id)))
+        .json(json!({ "excluded_from_net_worth": false }))
+        .await
+        .assert_status(404);
+}

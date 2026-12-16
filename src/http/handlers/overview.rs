@@ -7,7 +7,7 @@ pub async fn index() -> laravel::Result<Page> {
     let summary = portfolio::summarize(&holdings);
     let (accounts, assets) = overview::choices().await?;
     let balances = overview::cash(&accounts).await?;
-    let excluded_investments = overview::excluded_investments(&accounts).await?;
+    let excluded_investments = overview::excluded_investments().await?;
     let invested = (summary.market_value.clone() - excluded_investments.clone()).normalized();
     let total = (invested.clone() + balances.net()).normalized();
     let set_aside = (balances.set_aside.clone() + excluded_investments).normalized();
