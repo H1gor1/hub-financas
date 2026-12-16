@@ -3,7 +3,7 @@ pub mod coingecko;
 pub mod http;
 pub mod ptax;
 
-use jiff::{Timestamp, civil::Date};
+use jiff::civil::Date;
 use rust_decimal::Decimal;
 use thiserror::Error;
 
@@ -35,11 +35,4 @@ pub struct QuoteBar {
     pub low: Option<Decimal>,
     pub close: Decimal,
     pub volume: Option<i64>,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct QuotaSnapshot {
-    pub limit: Option<i64>,
-    pub remaining: Option<i64>,
-    pub reset_at: Option<Timestamp>,
 }

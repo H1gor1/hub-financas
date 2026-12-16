@@ -4,18 +4,21 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::{SignedDuration, Timestamp};
 use laravel::{cache, db};
+use providers::ProviderError;
 use providers::brapi::{BASE_URL, BrapiClient, BrapiRange};
-use providers::{ProviderError, QuotaSnapshot};
 use serde::Serialize;
+use serde_json::json;
 
-use super::{Http, SyncReport, held_assets, setting, tracked, write_history, write_intraday};
+use super::{Http, SyncReport, held_assets, local_date, setting, tracked, write_history, write_intraday};
 use crate::config::services::Brapi;
 use crate::jobs::FetchAssetLogo;
-use crate::models::{ApiQuota, MarketSource, Price, PriceSource};
+use crate::models::{ApiQuota, JobRun, JobStatus, MarketSource, Price, PriceSource};
 use crate::services::logos;
 
 const FREE_LIMIT: i64 = 1_000;
 const DEFAULT_RESERVE: i64 = 200;
+const JOB_NAME: &str = "sync_brapi_quotes";
+const MAX_WINDOW_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Serialize)]
 pub struct Budget {
@@ -25,7 +28,11 @@ pub struct Budget {
 
 pub async fn budget() -> laravel::Result<Budget> {
     let now = laravel::now().timestamp();
-    let remaining = active_quota(now).await?.as_ref().map_or(FREE_LIMIT, remaining);
+    let (cycle, _) = monthly_cycle(now)?;
+    let remaining = match monthly_quota(&cycle).await? {
+        Some(quota) => remaining(&quota),
+        None => FREE_LIMIT - legacy_usage(&cycle).await?,
+    };
     let reserve = setting("brapi_monthly_reserve")
         .await?
         .and_then(|value| value.as_i64())
@@ -35,45 +42,46 @@ pub async fn budget() -> laravel::Result<Budget> {
 }
 
 pub async fn sync(force: bool) -> laravel::Result<()> {
-    tracked("sync_brapi_quotes", async {
-        let app = laravel::config();
-        let config = app.section::<Brapi>();
-        let Some(token) = config.token.as_ref().filter(|token| !token.trim().is_empty()) else {
-            return Ok(SyncReport::notice("brapi não configurado"));
-        };
-        let client = BrapiClient {
-            transport: Http::new(),
-            base_url: config.base_url.clone().unwrap_or_else(|| BASE_URL.into()),
-            token: token.trim().to_owned(),
-        };
-        let run = cache::lock("patrimonio:sync_brapi_quotes", 21.minutes())?
-            .get(async || batch(&client, force).await)
-            .await?;
-        Ok(run.unwrap_or_else(|| SyncReport::notice("Já existe uma atualização da brapi em andamento")))
-    })
-    .await
+    let lock = cache::lock("patrimonio:sync_brapi_quotes", 21.minutes())?;
+    let result = lock
+        .get(async || {
+            tracked(JOB_NAME, async |run| {
+                let app = laravel::config();
+                let config = app.section::<Brapi>();
+                let Some(token) = config.token.as_ref().filter(|token| !token.trim().is_empty()) else {
+                    return Ok(SyncReport::notice("brapi não configurado"));
+                };
+                let client = BrapiClient {
+                    transport: Http::new(),
+                    base_url: config.base_url.clone().unwrap_or_else(|| BASE_URL.into()),
+                    token: token.trim().to_owned(),
+                };
+                batch(&client, force, run).await
+            })
+            .await
+        })
+        .await?;
+    if result.is_none()
+        && !JobRun::query()
+            .filter(JobRun::job.eq(JOB_NAME) & JobRun::status.eq(JobStatus::Running))
+            .exists()
+            .await?
+    {
+        tracked(JOB_NAME, async |_| {
+            Ok(SyncReport::notice("Já existe uma atualização da brapi em andamento"))
+        })
+        .await?;
+    }
+    Ok(())
 }
 
-async fn batch(client: &BrapiClient<Http>, force: bool) -> laravel::Result<SyncReport> {
+async fn batch(client: &BrapiClient<Http>, force: bool, run: &mut JobRun) -> laravel::Result<SyncReport> {
     let assets = held_assets(PriceSource::Brapi).await?;
     if assets.is_empty() {
         return Ok(SyncReport::default());
     }
 
-    let now = laravel::now().timestamp();
-    let mut quota = match active_quota(now).await? {
-        Some(quota) => quota,
-        None => {
-            create!(ApiQuota {
-                provider: "brapi",
-                cycle: now.to_string()[..19].to_owned(),
-                limit_total: FREE_LIMIT,
-                remaining: FREE_LIMIT,
-                reset_at: now.checked_add(SignedDuration::from_hours(31 * 24))?,
-            })
-            .await?
-        }
-    };
+    let mut quota = load_monthly_quota(laravel::now().timestamp()).await?;
     let reserve = if force { 0 } else { budget().await?.reserve };
     let mut report = SyncReport::default();
 
@@ -91,10 +99,13 @@ async fn batch(client: &BrapiClient<Http>, force: bool) -> laravel::Result<SyncR
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         for attempt_index in 0..2 {
-            let now = laravel::now().timestamp();
-            if quota.blocked_until.is_some_and(|until| until > now) {
+            if !wait_for_window(&mut quota).await? {
                 report.notice = Some("brapi pediu espera antes de novas chamadas".into());
                 break 'assets;
+            }
+            let now = laravel::now().timestamp();
+            if quota.reset_at.is_some_and(|reset| reset <= now) {
+                quota = load_monthly_quota(now).await?;
             }
             let available = remaining(&quota);
             if available <= reserve {
@@ -108,30 +119,47 @@ async fn batch(client: &BrapiClient<Http>, force: bool) -> laravel::Result<SyncR
                 );
                 break 'assets;
             }
+            if attempt_index == 0 {
+                update!(run {
+                    stats: json!({
+                        "progress": {
+                            "current": index + 1,
+                            "total": assets.len(),
+                            "asset": asset.name,
+                        },
+                    }),
+                })
+                .await?;
+            }
             // Debita antes da chamada para contar tentativas sem resposta e sobreviver a interrupções.
             debit(&mut quota, available).await?;
-            let attempt = client.fetch_ticker(&asset.symbol, range, now).await;
+            let attempt = client
+                .fetch_ticker(&asset.symbol, range, || laravel::now().timestamp())
+                .await;
             let quote = match attempt {
                 Ok(attempt) => {
-                    update_quota(&mut quota, attempt.quota, now).await?;
+                    let now = laravel::now().timestamp();
                     report.concurrency_limit = attempt.concurrency_limit.or(report.concurrency_limit);
+                    let window_reset = attempt.window.reset_at.filter(|reset| {
+                        attempt.window.remaining == Some(0)
+                            && attempt.concurrency_limit.is_none()
+                            && Duration::try_from(reset.duration_since(now))
+                                .is_ok_and(|delay| !delay.is_zero() && delay <= MAX_WINDOW_WAIT)
+                    });
                     if matches!(attempt.quote, Err(ProviderError::RateLimited)) {
                         let retry_at = attempt
                             .retry_at
+                            .into_iter()
+                            .chain(window_reset)
+                            .max()
                             .unwrap_or(now.checked_add(SignedDuration::from_secs(60))?);
-                        let delay = Duration::try_from(retry_at.duration_since(now)).unwrap_or_default();
-                        if attempt_index == 0 && delay <= Duration::from_secs(5) && remaining(&quota) > reserve {
-                            block(&mut quota, Some(retry_at)).await?;
-                            tokio::time::sleep(delay.max(Duration::from_millis(250))).await;
-                            block(&mut quota, None).await?;
+                        let retry_at = retry_at.max(now.checked_add(SignedDuration::from_millis(250))?);
+                        block(&mut quota, Some(retry_at)).await?;
+                        if attempt_index == 0 && remaining(&quota) > reserve && wait_for_window(&mut quota).await? {
                             continue;
                         }
-                        // Sem nova tentativa imediata, respeita o bloqueio para o restante do lote e outros jobs.
-                        block(
-                            &mut quota,
-                            Some(retry_at.max(now.checked_add(SignedDuration::from_secs(1))?)),
-                        )
-                        .await?;
+                    } else if let Some(reset) = window_reset {
+                        block(&mut quota, Some(reset)).await?;
                     }
                     attempt.quote
                 }
@@ -206,19 +234,72 @@ async fn batch(client: &BrapiClient<Http>, force: bool) -> laravel::Result<SyncR
     Ok(report)
 }
 
-async fn active_quota(now: Timestamp) -> laravel::Result<Option<ApiQuota>> {
-    Ok(ApiQuota::query()
-        .filter(ApiQuota::provider.eq("brapi"))
-        .order_by(ApiQuota::id.desc())
+fn monthly_cycle(now: Timestamp) -> laravel::Result<(String, Timestamp)> {
+    let day = local_date(now)?;
+    let cycle = format!("{:04}-{:02}", day.year(), day.month());
+    let reset_at = day
+        .last_of_month()
+        .tomorrow()?
+        .at(0, 0, 0, 0)
+        .in_tz("America/Sao_Paulo")?
+        .timestamp();
+    Ok((cycle, reset_at))
+}
+
+async fn monthly_quota(cycle: &str) -> laravel::Result<Option<ApiQuota>> {
+    ApiQuota::query()
+        .filter(ApiQuota::provider.eq("brapi") & ApiQuota::cycle.eq(cycle))
         .first()
-        .await?
-        .filter(|quota| quota.reset_at.is_none_or(|reset| reset > now)))
+        .await
+}
+
+async fn legacy_usage(cycle: &str) -> laravel::Result<i64> {
+    // Os ciclos antigos misturavam o limite HTTP com a cota, mas used já contava as tentativas locais.
+    let prefix = format!("{cycle}-%");
+    let row = db::query!(
+        "SELECT COALESCE(SUM(used), 0)::bigint AS used FROM api_quota
+         WHERE provider = 'brapi' AND cycle LIKE {prefix}"
+    )
+    .select()
+    .await?;
+    Ok(row[0].try_get::<i64>("used")?.clamp(0, FREE_LIMIT))
+}
+
+async fn load_monthly_quota(now: Timestamp) -> laravel::Result<ApiQuota> {
+    let (cycle, reset_at) = monthly_cycle(now)?;
+    if let Some(quota) = monthly_quota(&cycle).await? {
+        return Ok(quota);
+    }
+    let used = legacy_usage(&cycle).await?;
+    create!(ApiQuota {
+        provider: "brapi",
+        cycle,
+        used,
+        limit_total: FREE_LIMIT,
+        remaining: FREE_LIMIT - used,
+        reset_at,
+    })
+    .await
 }
 
 fn remaining(quota: &ApiQuota) -> i64 {
-    let limit = quota.limit_total.unwrap_or(FREE_LIMIT).clamp(0, FREE_LIMIT);
-    let local = (limit - quota.used.clamp(0, limit)).max(0);
+    let local = FREE_LIMIT - quota.used.clamp(0, FREE_LIMIT);
     quota.remaining.unwrap_or(local).clamp(0, local)
+}
+
+async fn wait_for_window(quota: &mut ApiQuota) -> laravel::Result<bool> {
+    let Some(until) = quota.blocked_until else {
+        return Ok(true);
+    };
+    let delay = Duration::try_from(until.duration_since(laravel::now().timestamp())).unwrap_or_default();
+    if delay > MAX_WINDOW_WAIT {
+        return Ok(false);
+    }
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
+    block(quota, None).await?;
+    Ok(true)
 }
 
 async fn debit(quota: &mut ApiQuota, available: i64) -> laravel::Result<()> {
@@ -233,25 +314,5 @@ async fn debit(quota: &mut ApiQuota, available: i64) -> laravel::Result<()> {
 
 async fn block(quota: &mut ApiQuota, until: Option<Timestamp>) -> laravel::Result<()> {
     update!(quota { blocked_until: until }).await?;
-    Ok(())
-}
-
-async fn update_quota(quota: &mut ApiQuota, snapshot: QuotaSnapshot, now: Timestamp) -> laravel::Result<()> {
-    let limit = snapshot
-        .limit
-        .or(quota.limit_total)
-        .unwrap_or(FREE_LIMIT)
-        .clamp(0, FREE_LIMIT);
-    let remaining = snapshot
-        .remaining
-        .unwrap_or_else(|| remaining(quota))
-        .clamp(0, (limit - quota.used).max(0));
-    let reset_at = snapshot.reset_at.filter(|time| *time > now).or(quota.reset_at);
-    update!(quota {
-        limit_total: limit,
-        remaining,
-        reset_at
-    })
-    .await?;
     Ok(())
 }

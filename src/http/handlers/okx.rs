@@ -1,14 +1,11 @@
-//! Integração OKX (somente leitura): status/conciliação e disparo manual da sincronização.
+//! Status e conciliação da integração OKX (somente leitura).
 
 use laravel::config::Section;
 use laravel::prelude::*;
-use laravel::validation::ValidRequest;
 use serde_json::json;
 
 use crate::config::services::Okx;
-use crate::http::actor::Actor;
-use crate::jobs::SyncOkx;
-use crate::models::{Account, JobRun};
+use crate::models::JobRun;
 use crate::services::okx::sync::{self, OkxSyncError};
 use crate::services::okx::types::{OkxError, sanitize_external_text};
 
@@ -17,13 +14,6 @@ const MAX_HTTP_ERROR_LEN: usize = 200;
 #[laravel::query]
 pub struct OkxIndexQuery {
     pub live: Option<bool>,
-    pub account_id: Option<i64>,
-}
-
-#[laravel::input]
-#[validate(anyone)]
-pub struct TriggerOkxSync {
-    #[validate(exists(Account::id))]
     pub account_id: Option<i64>,
 }
 
@@ -107,38 +97,4 @@ pub async fn index(config: Section<Okx>, Query(query): Query<OkxIndexQuery>) -> 
         "reconciliation": reconciliation,
     }))
     .into_response())
-}
-
-/// Enfileira o job `SyncOkx` sob demanda.
-pub async fn store(
-    config: Section<Okx>,
-    input: ValidRequest<TriggerOkxSync>,
-) -> laravel::Result<(StatusCode, Json<serde_json::Value>)> {
-    let (form, request) = input.into_parts();
-    let Actor(actor) = Actor::from_request(&request);
-
-    if let Some(account_id) = form.account_id {
-        let active = Account::query()
-            .filter(Account::id.eq(account_id) & Account::deleted_at.is_null())
-            .exists()
-            .await?;
-        if !active {
-            return Err(laravel::abort(404));
-        }
-    }
-
-    SyncOkx {
-        account_id: form.account_id,
-        actor: Some(actor),
-    }
-    .dispatch()
-    .await?;
-
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(json!({
-            "dispatched": true,
-            "configured": config.is_configured(),
-        })),
-    ))
 }

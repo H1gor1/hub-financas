@@ -9,7 +9,7 @@ use crate::config::services::Ptax;
 use crate::models::FxRate;
 
 pub async fn sync() -> laravel::Result<()> {
-    tracked("sync_ptax_rates", async {
+    tracked("sync_ptax_rates", async |_| {
         let app = laravel::config();
         let config = app.section::<Ptax>();
         let client = PtaxClient {

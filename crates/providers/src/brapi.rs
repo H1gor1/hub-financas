@@ -3,7 +3,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 
 use crate::http::{self, HeaderMap, Transport};
-use crate::{ProviderError, QuotaSnapshot, QuoteBar};
+use crate::{ProviderError, QuoteBar};
 
 pub const BASE_URL: &str = "https://brapi.dev/api";
 
@@ -30,9 +30,15 @@ pub struct BrapiQuote {
 
 pub struct Attempt {
     pub quote: Result<BrapiQuote, ProviderError>,
-    pub quota: QuotaSnapshot,
+    pub window: RateLimitWindow,
     pub retry_at: Option<Timestamp>,
     pub concurrency_limit: Option<u32>,
+}
+
+#[derive(Debug)]
+pub struct RateLimitWindow {
+    pub remaining: Option<i64>,
+    pub reset_at: Option<Timestamp>,
 }
 
 impl<T: Transport> BrapiClient<T> {
@@ -40,7 +46,7 @@ impl<T: Transport> BrapiClient<T> {
         &self,
         symbol: &str,
         range: BrapiRange,
-        now: Timestamp,
+        now: impl FnOnce() -> Timestamp,
     ) -> Result<Attempt, ProviderError> {
         let mut url = http::endpoint(&self.base_url, &["quote", symbol])?;
         let range = match range {
@@ -52,14 +58,15 @@ impl<T: Transport> BrapiClient<T> {
             .append_pair("interval", "1d");
         let bearer = format!("Bearer {}", self.token);
         let response = self.transport.get(url, &[("authorization", &bearer)]).await?;
-        let quota = quota(response.headers(), now);
+        let now = now();
+        let window = rate_limit_window(response.headers(), now);
         let retry_at = http::retry_at(response.headers(), now);
         let concurrency_limit =
             http::header(response.headers(), "x-brapi-concurrency-limit").and_then(|value| value.parse().ok());
         let quote = http::status(&response).and_then(|()| decode(&response, symbol));
         Ok(Attempt {
             quote,
-            quota,
+            window,
             retry_at,
             concurrency_limit,
         })
@@ -141,7 +148,7 @@ fn decode(response: &http::Response<Vec<u8>>, symbol: &str) -> Result<BrapiQuote
     })
 }
 
-fn quota(headers: &HeaderMap, now: Timestamp) -> QuotaSnapshot {
+fn rate_limit_window(headers: &HeaderMap, now: Timestamp) -> RateLimitWindow {
     let value = |name| http::header(headers, name)?.parse::<i64>().ok().filter(|n| *n >= 0);
     let reset_at = value("ratelimit-reset").and_then(|reset| {
         if reset >= 1_000_000_000 {
@@ -150,8 +157,7 @@ fn quota(headers: &HeaderMap, now: Timestamp) -> QuotaSnapshot {
             now.checked_add(SignedDuration::from_secs(reset)).ok()
         }
     });
-    QuotaSnapshot {
-        limit: value("ratelimit-limit"),
+    RateLimitWindow {
         remaining: value("ratelimit-remaining"),
         reset_at,
     }
