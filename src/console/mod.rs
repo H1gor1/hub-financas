@@ -13,10 +13,11 @@ fn schedule(schedule: &mut Schedule) {
         .cron("30 10,11 * * 1-5")
         .when(async || Ok(laravel::now().in_tz("America/Sao_Paulo")?.hour() == 8))
         .on_one_runner();
+    // Cripto negocia o dia todo: de hora em hora (~720 chamadas/mês, dentro do plano Demo).
     schedule
         .job(SyncCoinGeckoQuotes)
-        .cron("35 10,11 * * *")
-        .when(async || Ok(laravel::now().in_tz("America/Sao_Paulo")?.hour() == 8))
+        .cron("35 * * * *")
+        .without_overlapping()
         .on_one_runner();
     schedule
         .job(SyncCoinGeckoLogos)

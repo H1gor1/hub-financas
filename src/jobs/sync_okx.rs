@@ -4,6 +4,7 @@ use laravel::queue::{Queueable, job};
 use serde_json::json;
 
 use crate::config::services::Okx;
+use crate::jobs::SyncCoinGeckoQuotes;
 use crate::models::{JobRun, JobStatus};
 use crate::services::okx::sync::{self, OkxSyncError};
 use crate::services::okx::types::{OkxError, sanitize_external_text};
@@ -52,6 +53,8 @@ impl SyncOkx {
                     stats: serde_json::to_value(report)?,
                 })
                 .await?;
+                // Ativo cripto novo ou ajustado não pode esperar o próximo ciclo da CoinGecko sem preço.
+                SyncCoinGeckoQuotes.dispatch().await?;
             }
             Err(OkxSyncError::Okx(okx_error)) => {
                 let (status_tag, detail) = classify_okx_error(&okx_error, &secrets);
