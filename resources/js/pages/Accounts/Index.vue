@@ -476,12 +476,7 @@ function isForeignCurrency(currency: string): boolean {
                                     Para carteiras sem integração, como a OKX Pay: informe quanto tem de cada moeda. A
                                     cotação vem do CoinGecko.
                                 </p>
-                                <p
-                                    v-if="cashBalance(dialog.account) !== null || !holdingsOf(dialog.account.id).length"
-                                    class="pt-1 text-xs font-medium text-secondary"
-                                >
-                                    Dinheiro em reais nesta conta
-                                </p>
+                                <p class="pt-1 text-xs font-medium text-secondary">Dinheiro em reais nesta conta</p>
                             </template>
                             <div class="grid grid-cols-3 gap-2 max-[380px]:gap-1.5">
                                 <button

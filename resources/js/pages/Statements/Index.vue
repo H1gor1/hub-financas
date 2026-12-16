@@ -607,20 +607,14 @@ function formatCycleLabel(cycle: string): string {
                                         Pendente
                                     </span>
                                     <span
-                                        v-if="isOpening(m)"
-                                        class="rounded-full bg-control px-2 py-0.5 text-[11px] font-medium text-secondary"
-                                    >
-                                        Saldo
-                                    </span>
-                                    <span
-                                        v-else-if="m.is_internal_transfer"
+                                        v-if="m.is_internal_transfer && !isOpening(m)"
                                         class="rounded-full bg-control px-2 py-0.5 text-[11px] font-medium text-secondary"
                                     >
                                         {{ m.transfer_group_id ? 'Transf. pareada' : 'Transf. interna' }}
                                     </span>
                                 </strong>
                                 <small v-if="isOpening(m)">
-                                    Já estava na conta antes do histórico · {{ movementSources[m.source] ?? m.source }}
+                                    Antes do histórico · {{ movementSources[m.source] ?? m.source }}
                                 </small>
                                 <small v-else>
                                     {{
@@ -693,10 +687,16 @@ function formatCycleLabel(cycle: string): string {
                 Patrimônio usa este valor só para o saldo bater com o banco.
             </p>
             <dl class="details mb-6">
-                <dt>Data</dt>
+                <dt>{{ isOpening(selected) ? 'Registrado em' : 'Data' }}</dt>
                 <dd>{{ formatDate(selected.posted_on) }}</dd>
-                <dt>Valor</dt>
-                <dd class="num font-semibold">{{ money(formatSigned(selected.amount, 'money')) }}</dd>
+                <dt>{{ isOpening(selected) ? 'Saldo' : 'Valor' }}</dt>
+                <dd class="num font-semibold">
+                    {{
+                        isOpening(selected)
+                            ? money(formatBRL(selected.amount))
+                            : money(formatSigned(selected.amount, 'money'))
+                    }}
+                </dd>
                 <dt>Tipo</dt>
                 <dd>{{ movementKinds[selected.kind] ?? selected.kind }}</dd>
                 <dt>Origem</dt>
