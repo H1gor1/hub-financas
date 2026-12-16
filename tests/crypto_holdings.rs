@@ -156,3 +156,27 @@ async fn only_crypto_wallets_take_coin_balances(app: Application) {
         .assert_invalid(&["symbol"]);
     assert_eq!(Transaction::query().count().await.unwrap(), 0);
 }
+
+#[laravel::test]
+async fn the_okx_api_account_is_left_to_the_sync(app: Application) {
+    let okx = create!(Institution {
+        name: "OKX",
+        kind: InstitutionKind::Exchange
+    })
+    .await
+    .unwrap();
+    let synced = create!(Account {
+        institution_id: okx.id,
+        name: "OKX",
+        kind: AccountKind::Crypto,
+        origin: Origin::ImportOkx
+    })
+    .await
+    .unwrap();
+
+    via_proxy(app.post(format!("/accounts/{}/holdings", synced.id)))
+        .json(json!({ "symbol": "BTC", "quantity": "1" }))
+        .await
+        .assert_invalid(&["symbol"]);
+    assert_eq!(Transaction::query().count().await.unwrap(), 0);
+}

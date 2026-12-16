@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
 
 use crate::http::actor::Actor;
-use crate::models::{Account, AccountKind};
+use crate::models::{Account, AccountKind, Origin};
 use crate::services::holdings::{self, Reported};
 
 #[laravel::input]
@@ -28,6 +28,10 @@ pub async fn store(account: Account, input: ValidRequest<NewHolding>) -> laravel
     }
     if account.kind != AccountKind::Crypto {
         invalid!(symbol => "Só carteiras cripto recebem saldo de moedas.");
+    }
+    // A sync realinha a conta da API ao saldo da OKX; um ajuste à mão ali seria desfeito ou brigaria com ela.
+    if account.origin == Origin::ImportOkx {
+        invalid!(symbol => "Esta conta é atualizada pela sincronização da OKX. Use uma conta à parte, como \"OKX Pay\".");
     }
     if !form.symbol.trim().chars().all(|c| c.is_ascii_alphanumeric()) {
         invalid!(symbol => "Use só letras e números, como BTC ou USDT.");
