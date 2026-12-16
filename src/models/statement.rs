@@ -92,6 +92,7 @@ pub struct BankMovement {
     pub original_currency: Option<String>,
     pub fx_rate: Option<Decimal>,
     pub external_id: Option<String>,
+    pub pluggy_transaction_id: Option<String>,
     pub description_original: String,
     pub description_normalized: String,
     pub category: Option<String>,

@@ -167,43 +167,18 @@ pub fn parse(file_name: &str, text: &str) -> Result<ParsedStatement, StatementEr
         });
     }
 
-    // No Nubank conta corrente, `RENDIMENTO LIQUIDO` aparece em `<BALLIST>` fora do `<BANKTRANLIST>`,
-    // mas compõe o `LEDGERBAL`. Quando diferente de zero, geramos um lançamento de rendimento sintético.
+    // No Nubank conta corrente, `RENDIMENTO LIQUIDO` aparece em `<BALLIST>` fora do `<BANKTRANLIST>`
+    // e não existe como lançamento individual no Open Finance/Pluggy; além disso, emitir lançamento
+    // sintético por janela `{DTSTART}:{DTEND}` duplicaria em exportações com períodos sobrepostos.
+    // Registramos apenas aviso informativo para auditoria do saldo do arquivo.
     if !is_credit_card
         && let Some(yield_amt) = extra_yield
         && !yield_amt.is_zero()
-        && let Some(posted_on) = period_end.or_else(|| balance_info.as_ref().map(|b| b.as_of_date))
     {
-        let start_str = period_start.map(|d| d.to_string()).unwrap_or_default();
-        let dedupe_seed = format!("ofx_yield:{start_str}:{posted_on}:{}", yield_amt.normalize());
-        let description_original = "Rendimento líquido no período (RDB)".to_string();
-        let content_hash = sha256(&format!("{dedupe_seed}|{}", yield_amt.normalize()));
-        let mut raw = BTreeMap::new();
-        raw.insert("SOURCE".into(), "BALLIST:RENDIMENTO LIQUIDO".into());
-        raw.insert("VALUE".into(), yield_amt.normalize().to_string());
-        raw.insert("DTEND".into(), posted_on.to_string());
-
-        entries.push(ParsedMovement {
-            line: entries.len() + 1,
-            posted_on,
-            amount: yield_amt.normalize(),
-            currency: currency.clone(),
-            original_amount: None,
-            original_currency: None,
-            fx_rate: None,
-            kind: MovementKind::Interest,
-            external_id: None,
-            description_original: description_original.clone(),
-            description_normalized: description_original,
-            category: Some("yield".into()),
-            installment_number: None,
-            installment_total: None,
-            counterparty: None,
-            transfer_candidate: None,
-            dedupe_seed,
-            content_hash,
-            raw,
-        });
+        warnings.push(format!(
+            "OFX reportou rendimento líquido de R$ {:.2} em <BALLIST> (fora do extrato de transações; já refletido no saldo final).",
+            yield_amt.round_dp(2)
+        ));
     }
 
     let statement_cycle = if is_credit_card {

@@ -1,7 +1,7 @@
 //! Passo 1 da importação de extratos/faturas: parsing com detecção automática e gravação
 //! da prévia em `import_batches` / `import_rows` sem alterar contas nem movimentações.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use importers::statements::{BalanceInfo, ParsedMovement, StatementCycle, StatementFormat, detect_and_parse};
 use laravel::db;
@@ -12,9 +12,13 @@ use serde_json::json;
 
 use super::{
     SuggestedAccount, dedupe_key_for_account, find_matching_account, find_movement_by_dedupe_key, get_owner_name,
-    is_definitely_internal, map_movement_kind, sha256_hex,
+    is_definitely_internal, map_movement_kind, sha256_hex, to_framework_date,
 };
-use crate::models::{BankMovementKind, ImportBatch, ImportKind, ImportRow, ImportStatus, RowAction};
+use crate::models::{
+    BankMovement, BankMovementKind, CreditCardStatement, ImportBatch, ImportKind, ImportRow, ImportStatus,
+    MovementSource, RowAction,
+};
+use crate::services::pluggy::matching::{PluggyCandidate, find_cross_source_match};
 
 pub struct StatementUpload<'a> {
     pub file_name: &'a str,
@@ -106,7 +110,14 @@ pub async fn preview_files(
     }
 
     for upload in uploads {
-        match detect_and_parse(upload.file_name, upload.bytes) {
+        let fname = upload.file_name.to_string();
+        let bytes = upload.bytes.to_vec();
+        // Parsing (incluindo `pdf-extract`) roda em `spawn_blocking` para não travar o executor assíncrono.
+        let parsed_res = tokio::task::spawn_blocking(move || detect_and_parse(&fname, &bytes))
+            .await
+            .map_err(|e| laravel::Error::msg(format!("Falha interna ao analisar arquivo: {e}")))?;
+
+        match parsed_res {
             Ok(parsed) => {
                 if detected_owner.is_none() && parsed.owner_hint.is_some() {
                     detected_owner = parsed.owner_hint.clone();
@@ -128,16 +139,49 @@ pub async fn preview_files(
     });
 
     let mut seen_in_group: HashSet<String> = HashSet::new();
+    let mut matched_pluggy_in_group: HashSet<i64> = HashSet::new();
     let mut batches = Vec::new();
 
     db::transaction(async |_tx| {
         for (upload, parsed) in &parsed_files {
             let suggested = SuggestedAccount::from_parsed(parsed);
-            let matched_account = find_matching_account(&suggested, options.account_id).await?;
+            let matched_account = match find_matching_account(&suggested, options.account_id).await {
+                Ok(acc) => acc,
+                Err(err) => {
+                    failed_files.push((upload.file_name.to_string(), err.to_string()));
+                    continue;
+                }
+            };
             let account_id = matched_account.as_ref().map(|a| a.id);
             let scope = account_id
                 .map(|id| id.to_string())
                 .unwrap_or_else(|| suggested.scope_key());
+
+            let (pluggy_movements, statement_cycles): (Vec<BankMovement>, HashMap<i64, String>) =
+                if let Some(acc_id) = account_id {
+                    let opening_key = dedupe_key_for_account(acc_id, "opening_balance");
+                    let pmovs = BankMovement::query()
+                        .filter(
+                            BankMovement::account_id.eq(acc_id)
+                                & BankMovement::source.eq(MovementSource::Pluggy)
+                                & BankMovement::deleted_at.is_null()
+                                & BankMovement::dedupe_key.ne(&opening_key),
+                        )
+                        .order_by(BankMovement::posted_on)
+                        .order_by(BankMovement::id)
+                        .get()
+                        .await?;
+                    let cycles = CreditCardStatement::query()
+                        .filter(CreditCardStatement::account_id.eq(acc_id) & CreditCardStatement::deleted_at.is_null())
+                        .get()
+                        .await?
+                        .into_iter()
+                        .map(|s| (s.id, s.cycle_month))
+                        .collect();
+                    (pmovs, cycles)
+                } else {
+                    (Vec::new(), HashMap::new())
+                };
 
             let file_sha = sha256_hex(upload.bytes);
             let already_confirmed = ImportBatch::query()
@@ -202,6 +246,34 @@ pub async fn preview_files(
                                 Some(existing.id),
                             )
                         }
+                    } else if !pluggy_movements.is_empty()
+                        && let Ok(posted_on) = to_framework_date(entry.posted_on)
+                        && let Some((matched_pg, _)) = find_cross_source_match(
+                            &PluggyCandidate {
+                                external_id: entry.external_id.as_deref().unwrap_or(""),
+                                provider_id: None,
+                                posted_on,
+                                amount: entry.amount.normalize(),
+                                kind: candidate.kind,
+                                description_original: &candidate.description_original,
+                                description_normalized: &candidate.description_normalized,
+                                counterparty: candidate.counterparty.as_deref(),
+                                installment_number: candidate.installment_number,
+                                installment_total: candidate.installment_total,
+                                cycle_month: candidate.cycle_month.as_deref(),
+                                is_internal_transfer: candidate.is_internal_transfer,
+                            },
+                            &pluggy_movements,
+                            &statement_cycles,
+                            &matched_pluggy_in_group,
+                        )
+                    {
+                        matched_pluggy_in_group.insert(matched_pg.id);
+                        (
+                            RowAction::Changed,
+                            Some("Concilia com lançamento já importado do Pluggy (sem duplicar).".to_string()),
+                            Some(matched_pg.id),
+                        )
                     } else {
                         (RowAction::New, None, None)
                     };

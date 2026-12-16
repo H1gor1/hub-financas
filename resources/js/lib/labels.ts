@@ -126,6 +126,7 @@ export const movementCategories: Record<string, string> = {
     internal_transfer: 'Transferência interna',
     bill_payment: 'Pagamento de fatura',
     reserve: 'Reserva / caixinha',
+    opening_balance: 'Saldo inicial',
     other: 'Outros',
 };
 
