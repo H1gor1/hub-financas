@@ -7,7 +7,7 @@ use laravel::numeric::Decimal;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
-use crate::models::{Account, Asset, AssetItem, Transaction};
+use crate::models::{Account, AccountKind, Asset, AssetItem, Transaction};
 
 #[derive(Serialize)]
 pub struct Point {
@@ -54,13 +54,50 @@ pub async fn history() -> laravel::Result<History> {
         "SELECT trade_date, sum(CASE WHEN kind = 'withdrawal' THEN -gross_amount ELSE gross_amount END) AS amount
          FROM transactions WHERE asset_id IS NULL AND deleted_at IS NULL AND gross_amount IS NOT NULL
          AND account_id IN (SELECT id FROM accounts WHERE deleted_at IS NULL)
+         AND account_id NOT IN (SELECT account_id FROM bank_movements WHERE deleted_at IS NULL)
          AND kind IN ('initial_balance', 'contribution', 'withdrawal', 'balance_adjustment')
          GROUP BY trade_date"
     )
     .select()
     .await?;
     for row in cash {
-        days.entry(row.try_get("trade_date")?).or_default().cash_change = row.try_get("amount")?;
+        let amount: Decimal = row.try_get("amount")?;
+        days.entry(row.try_get("trade_date")?).or_default().cash_change += amount;
+    }
+
+    // Parcelas futuras de cartão já são dívida hoje: entram no dia de hoje, não no vencimento.
+    let today = super::quotes::local_date(laravel::now().timestamp())?;
+    let bank = db::query!(
+        "SELECT LEAST(m.posted_on, {today}) AS on_date, sum(m.amount) AS amount
+         FROM bank_movements m JOIN accounts a ON a.id = m.account_id
+         WHERE m.deleted_at IS NULL AND a.deleted_at IS NULL
+           AND (m.status = 'posted' OR a.kind = 'credit_card')
+           AND m.category IS DISTINCT FROM 'opening_balance'
+         GROUP BY 1"
+    )
+    .select()
+    .await?;
+    for row in bank {
+        let amount: Decimal = row.try_get("amount")?;
+        days.entry(row.try_get("on_date")?).or_default().cash_change += amount;
+    }
+
+    // O saldo anterior ao histórico (inclusive cofrinhos, que só têm esse lançamento) já existia
+    // antes do primeiro dia do gráfico; datá-lo no dia da sincronização inventaria um ganho.
+    let opening = db::query!(
+        "SELECT COALESCE(sum(m.amount), 0) AS amount
+         FROM bank_movements m JOIN accounts a ON a.id = m.account_id
+         WHERE m.deleted_at IS NULL AND a.deleted_at IS NULL AND m.category = 'opening_balance'"
+    )
+    .select()
+    .await?;
+    let opening: Decimal = match opening.first() {
+        Some(row) => row.try_get("amount")?,
+        None => Decimal::default(),
+    };
+    if !opening.is_zero() {
+        let first = days.keys().next().copied().unwrap_or(today);
+        days.entry(first).or_default().cash_change += opening;
     }
 
     Ok(accumulate(days))
@@ -148,14 +185,53 @@ fn accumulate(days: BTreeMap<Date, Day>) -> History {
     history
 }
 
-pub async fn cash_total(accounts: &[Account]) -> laravel::Result<Decimal> {
+/// Dinheiro fora dos investimentos, separado entre o que há nas contas e o que se deve nos cartões.
+#[derive(Clone, Debug, Default)]
+pub struct Cash {
+    /// Contas correntes, cofrinhos, caixinhas e caixa das corretoras.
+    pub accounts: Decimal,
+    /// Saldo devedor dos cartões (negativo), com as parcelas futuras.
+    pub cards: Decimal,
+}
+
+impl Cash {
+    pub fn net(&self) -> Decimal {
+        (self.accounts.clone() + self.cards.clone()).normalized()
+    }
+}
+
+/// Saldo de cada conta não excluída. Conta com extrato (`bank_movements`) usa o extrato;
+/// as demais usam os lançamentos de caixa. Assim a mesma conta nunca entra duas vezes.
+pub async fn cash(accounts: &[Account]) -> laravel::Result<Cash> {
     let mut balances = super::balances::all().await?;
-    Ok(accounts
-        .iter()
-        .filter_map(|account| balances.remove(&account.id))
-        .fold(Decimal::default(), |sum, amount| sum + amount)
-        .round(2)
-        .normalized())
+    let bank = db::query!(
+        "SELECT m.account_id,
+                COALESCE(sum(m.amount) FILTER (WHERE m.status = 'posted' OR a.kind = 'credit_card'), 0) AS balance
+         FROM bank_movements m JOIN accounts a ON a.id = m.account_id
+         WHERE m.deleted_at IS NULL
+         GROUP BY m.account_id"
+    )
+    .select()
+    .await?;
+    for row in bank {
+        let balance: Decimal = row.try_get("balance")?;
+        balances.insert(row.try_get("account_id")?, balance);
+    }
+
+    let mut cash = Cash::default();
+    for account in accounts {
+        let Some(balance) = balances.remove(&account.id) else {
+            continue;
+        };
+        if account.kind == AccountKind::CreditCard {
+            cash.cards += balance;
+        } else {
+            cash.accounts += balance;
+        }
+    }
+    cash.accounts = cash.accounts.round(2).normalized();
+    cash.cards = cash.cards.round(2).normalized();
+    Ok(cash)
 }
 
 pub async fn choices() -> laravel::Result<(Vec<Account>, Vec<AssetItem>)> {

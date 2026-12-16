@@ -16,7 +16,9 @@ import { money } from '@/lib/privacy';
 const props = defineProps<
     Options & {
         total: string;
+        invested: string;
         cash: string;
+        card_debt: string;
         holdings: Holding[];
         transactions: Entry[];
         history: Point[];
@@ -41,7 +43,21 @@ const estimated = computed(() => points.value.some((p) => p.estimated));
                         <template v-if="start > 0"> ({{ formatPct(String(Math.abs(delta / start)), 2) }})</template>
                     </span> <small>{{ periods[period] }}</small>
                 </template>
-                <small v-else>Investimentos com preço e saldo das contas</small>
+                <small v-else>Investimentos com preço, contas e cofrinhos, menos cartões</small>
+                <dl class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-hero-label">
+                    <div class="flex gap-1">
+                        <dt>Investimentos</dt>
+                        <dd class="text-hero-muted">{{ money(formatBRL(invested)) }}</dd>
+                    </div>
+                    <div class="flex gap-1">
+                        <dt>Contas</dt>
+                        <dd class="text-hero-muted">{{ money(formatBRL(cash)) }}</dd>
+                    </div>
+                    <div v-if="Number(card_debt)" class="flex gap-1">
+                        <dt>Cartões</dt>
+                        <dd class="text-hero-muted">{{ money(formatBRL(card_debt)) }}</dd>
+                    </div>
+                </dl>
                 <small v-if="Number(unpriced_cost)" class="mt-1 block"
                     >{{ money(formatBRL(unpriced_cost)) }} sem preço fora do total</small
                 >
