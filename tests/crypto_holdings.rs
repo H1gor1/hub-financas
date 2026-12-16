@@ -1,4 +1,4 @@
-use app::jobs::{RecalculatePositions, SyncCoinGeckoQuotes};
+use app::jobs::{RecalculatePositions, SyncCoinGeckoLogos, SyncCoinGeckoQuotes};
 use app::models::{
     Account, AccountKind, Asset, AssetClass, Institution, InstitutionKind, MarketSource, Origin, Price, PriceSource,
     Transaction, TransactionKind,
@@ -238,4 +238,30 @@ async fn lowering_the_balance_keeps_the_average_price_without_a_sale(app: Applic
     assert_eq!(position.avg_price.normalized().to_string(), "300000");
     // Ajuste de saldo não é venda: não inventa lucro nem prejuízo.
     assert_eq!(app::models::RealizedGain::query().count().await.unwrap(), 0);
+}
+
+#[laravel::test]
+async fn a_usdg_typed_earlier_as_another_coin_is_priced_when_reported_again(app: Application) {
+    let queue = queue::fake();
+    let account = okx_pay().await;
+    let usdg = create!(Asset {
+        name: "USDG",
+        symbol: "USDG",
+        class: AssetClass::Crypto,
+        currency: "USD",
+        price_source: PriceSource::None,
+    })
+    .await
+    .unwrap();
+
+    via_proxy(app.post(format!("/accounts/{}/holdings", account.id)))
+        .json(json!({ "symbol": "usdg", "quantity": "151.89" }))
+        .await
+        .assert_redirect();
+
+    let usdg = Asset::find(usdg.id).await.unwrap().unwrap();
+    assert_eq!(usdg.price_source, PriceSource::Coingecko);
+    assert_eq!(usdg.name, "Global Dollar");
+    assert_eq!(Asset::query().count().await.unwrap(), 1);
+    queue.assert_pushed::<SyncCoinGeckoLogos>();
 }

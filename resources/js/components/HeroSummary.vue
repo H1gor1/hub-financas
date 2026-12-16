@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import HeroAmount from './HeroAmount.vue';
-import MoreMenu from './MoreMenu.vue';
 import PrivacyToggle from './PrivacyToggle.vue';
 
 defineProps<{ label: string; value: string }>();
@@ -14,7 +13,7 @@ defineProps<{ label: string; value: string }>();
             <HeroAmount :value="value" />
             <div class="hero-change"><slot /></div>
             <div class="mt-[43px] flex flex-wrap items-center gap-3 max-[800px]:mt-7 max-[440px]:gap-2">
-                <slot name="actions" /><MoreMenu />
+                <slot name="actions" />
             </div>
         </section>
         <slot name="visual" />

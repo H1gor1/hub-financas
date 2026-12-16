@@ -7,6 +7,7 @@ use laravel::db;
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
 use laravel::validation::invalid;
+use providers::coingecko::known_name;
 
 use crate::audit;
 use crate::jobs::{RecalculatePositions, SyncCoinGeckoLogos, SyncCoinGeckoQuotes};
@@ -24,6 +25,7 @@ pub struct Reported {
 /// Grava o ajuste e agenda recálculo e cotação. `None` quando o saldo informado já é o atual.
 pub async fn report(account: &Account, reported: Reported, actor: &str) -> laravel::Result<Option<Transaction>> {
     let (asset, created) = find_or_create_asset(&reported.symbol, actor).await?;
+    let adopted = super::quotes::coingecko::adopt_known_coins().await? > 0;
     let held = held_quantity(account.id, asset.id).await?;
     let last = last_manual_report(account.id, asset.id).await?;
     let same_cost = match (&reported.total_cost, &last) {
@@ -72,7 +74,7 @@ pub async fn report(account: &Account, reported: Reported, actor: &str) -> larav
 
     RecalculatePositions { asset_id: asset.id }.dispatch().await?;
     SyncCoinGeckoQuotes.dispatch().await?;
-    if created {
+    if created || adopted {
         SyncCoinGeckoLogos.dispatch().await?;
     }
     Ok(Some(entry))
@@ -114,17 +116,6 @@ async fn find_or_create_asset(symbol: &str, actor: &str) -> laravel::Result<(Ass
     })
     .await?;
     Ok((asset, true))
-}
-
-fn known_name(symbol: &str) -> Option<&'static str> {
-    match symbol {
-        "BTC" => Some("Bitcoin"),
-        "ETH" => Some("Ethereum"),
-        "USDT" => Some("Tether"),
-        "USDC" => Some("USD Coin"),
-        "SOL" => Some("Solana"),
-        _ => None,
-    }
 }
 
 /// Quantidade atual na conta. O último saldo informado vale mesmo antes do recálculo terminar.

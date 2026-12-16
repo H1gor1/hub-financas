@@ -25,15 +25,26 @@ pub struct CoinPrice {
     pub last_updated_at: Option<i64>,
 }
 
+/// Moedas que a CoinGecko cota sem configuração: símbolo, id na CoinGecko e nome de exibição.
+pub const KNOWN_COINS: [(&str, &str, &str); 6] = [
+    ("BTC", "bitcoin", "Bitcoin"),
+    ("ETH", "ethereum", "Ethereum"),
+    ("USDT", "tether", "Tether"),
+    ("USDC", "usd-coin", "USD Coin"),
+    ("USDG", "global-dollar", "Global Dollar"),
+    ("SOL", "solana", "Solana"),
+];
+
 pub fn default_id(symbol: &str) -> Option<&'static str> {
-    match symbol {
-        "BTC" => Some("bitcoin"),
-        "ETH" => Some("ethereum"),
-        "USDT" => Some("tether"),
-        "USDC" => Some("usd-coin"),
-        "SOL" => Some("solana"),
-        _ => None,
-    }
+    known(symbol).map(|(_, id, _)| id)
+}
+
+pub fn known_name(symbol: &str) -> Option<&'static str> {
+    known(symbol).map(|(_, _, name)| name)
+}
+
+fn known(symbol: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    KNOWN_COINS.into_iter().find(|(known, _, _)| *known == symbol)
 }
 
 impl<T: Transport> CoinGeckoClient<T> {

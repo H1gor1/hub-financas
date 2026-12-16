@@ -14,6 +14,9 @@ pub struct Authelia {
     pub proxy_secret: Option<String>,
     #[env("AUTH_ALLOWED_USER")]
     pub allowed_user: Option<String>,
+    /// Portal do Authelia (ex.: `https://auth.higorlino.dev`), para os links de sair e de segurança.
+    #[env("AUTH_PORTAL_URL")]
+    pub portal_url: Option<String>,
 }
 
 #[derive(Clone, Section)]

@@ -3,20 +3,23 @@ use std::time::Duration;
 
 use laravel::cache;
 use laravel::db;
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use providers::coingecko::{BASE_URL, BATCH_LIMIT, CoinGeckoClient, default_id};
+use providers::coingecko::{BASE_URL, BATCH_LIMIT, CoinGeckoClient, default_id, known_name};
 use providers::{ProviderError, QuoteBar};
 use rust_decimal::Decimal;
 
 use super::{Http, SyncReport, held_assets, setting, tracked, write_history, write_intraday};
+use crate::audit;
 use crate::config::services::CoinGecko;
 use crate::jobs::FetchAssetLogo;
-use crate::models::{Asset, AssetClass, MarketSource, Price, PriceSource};
+use crate::models::{Asset, AssetClass, MarketSource, Origin, Price, PriceSource};
 use crate::services::logos;
 
 pub async fn sync() -> laravel::Result<()> {
     tracked("sync_coingecko_quotes", async |_| {
+        adopt_known_coins().await?;
         let Some(client) = configured_client() else {
             return Ok(SyncReport::notice("CoinGecko não configurado"));
         };
@@ -39,6 +42,41 @@ pub async fn sync_logos() -> laravel::Result<()> {
         Ok(result.unwrap_or_else(|| SyncReport::notice("Já existe uma busca de logos do CoinGecko em andamento")))
     })
     .await
+}
+
+/// Cripto de símbolo conhecido cadastrada sem fonte (ex.: "Outra moeda" antes de a moeda entrar no
+/// catálogo) passa a ser cotada pela CoinGecko e ganha o nome de exibição. Devolve quantas mudaram.
+pub async fn adopt_known_coins() -> laravel::Result<usize> {
+    let unpriced = Asset::query()
+        .filter(
+            Asset::deleted_at.is_null()
+                & Asset::class.eq(AssetClass::Crypto)
+                & Asset::price_source.eq(PriceSource::None),
+        )
+        .get()
+        .await?;
+    let mut adopted = 0;
+    for mut asset in unpriced {
+        let Some(known) = known_name(&asset.symbol.to_ascii_uppercase()) else {
+            continue;
+        };
+        let name = if asset.name.eq_ignore_ascii_case(&asset.symbol) {
+            known.to_owned()
+        } else {
+            asset.name.clone()
+        };
+        db::transaction(async |tx| {
+            audit::set_actor(tx, "cotacoes", Origin::System).await?;
+            update!(asset {
+                price_source: PriceSource::Coingecko,
+                name,
+            })
+            .await
+        })
+        .await?;
+        adopted += 1;
+    }
+    Ok(adopted)
 }
 
 fn configured_client() -> Option<CoinGeckoClient<Http>> {

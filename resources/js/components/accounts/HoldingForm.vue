@@ -32,6 +32,7 @@ const KNOWN: Coin[] = [
     { symbol: 'BTC', name: 'Bitcoin', logoUrl: null },
     { symbol: 'USDT', name: 'Tether', logoUrl: null },
     { symbol: 'USDC', name: 'USD Coin', logoUrl: null },
+    { symbol: 'USDG', name: 'Global Dollar', logoUrl: null },
     { symbol: 'ETH', name: 'Ethereum', logoUrl: null },
     { symbol: 'SOL', name: 'Solana', logoUrl: null },
 ];
