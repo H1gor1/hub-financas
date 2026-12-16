@@ -24,6 +24,14 @@ curl --fail --silent --show-error \
     http://localhost:8090/portfolio
 ```
 
+## Notícias e Status
+
+A página **Notícias** (`/news`) mostra fatos relevantes, proventos e comunicados das ações, FIIs, ETFs, BDRs e criptos que estão na carteira; o detalhe de cada ativo em **Investimentos** traz as três mais recentes. Em **Páginas de RI acompanhadas** você cadastra páginas públicas (https) de comunicados ou relatórios; uma entrada nova aparece quando o conteúdo muda. Os resumos são trechos das próprias páginas, sem LLM, opinião ou recomendação.
+
+A coleta usa o Firecrawl self-hosted do notebook (`FIRECRAWL_URL`, ex.: `http://10.77.0.2:3002`, só pelo WireGuard). Com a variável vazia nada é consultado. Roda às 07:00 e às 18:00 (São Paulo) e no botão **Atualizar notícias**: no máximo 25 ativos, uma busca de 3 resultados por ativo, em sequência, e só lê páginas novas cujo `robots.txt` permite. Site que bloqueia fica registrado e é pulado, sem contorno. Se o notebook estiver desligado, a conexão desiste em 4 s, a rodada termina com o aviso "Notebook Firecrawl indisponível" em `job_runs` e nada mais é afetado.
+
+A página **Status** (`/status`) mostra as últimas execuções de jobs, as cotas de API (brapi, CoinGecko) e se o notebook respondeu na última rodada.
+
 ## Conta fora do patrimônio
 
 Para dinheiro que fica numa conta sua mas é de outra pessoa (ex.: uma caixinha), abra a conta na página **Contas** e desligue **Contar no patrimônio**. Ela continua visível, com o selo "Fora do patrimônio", mas sai do patrimônio total, do gráfico de evolução (inclusive o passado) e do `portfolio_summary` do MCP; a Visão geral mostra o valor à parte como "Guardado para terceiros". A sincronização do Pluggy não desfaz a escolha. Detalhes em `docs/decisions.md`.
@@ -166,7 +174,9 @@ Secret=patrimonio-brapi-token,type=env,target=BRAPI_TOKEN
 Secret=patrimonio-coingecko-key,type=env,target=COINGECKO_API_KEY
 ```
 
-Em instalação existente, execute `systemctl --user daemon-reload` e reinicie `patrimonio-worker.service` após instalar o novo binário e aplicar as migrações. O web e o scheduler só despacham jobs na fila Redis. [Quadlets e drop-ins](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) · [Podman secrets em containers](https://docs.podman.io/en/latest/markdown/podman-container.unit.5.html)
+Em instalação existente, execute `systemctl --user daemon-reload` e reinicie `patrimonio-worker.service` após instalar o novo binário e aplicar as migrações. O web e o scheduler só despacham jobs na fila Redis.
+
+Para as notícias, acrescente `FIRECRAWL_URL=http://10.77.0.2:3002` ao `~/.config/patrimonio/.env` depois que o túnel WireGuard e o Firecrawl do notebook estiverem de pé (`curl -sf http://10.77.0.2:3002/` na VM). Não é segredo: a proteção é o túnel. O worker sai pela rede `patrimonio-egress`, que usa as rotas do host (inclusive `wg0`); ele também busca o `robots.txt` dos sites direto da VM. O web lê a variável só para habilitar o botão, então reinicie `patrimonio-web.service` e `patrimonio-worker.service`. [Quadlets e drop-ins](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) · [Podman secrets em containers](https://docs.podman.io/en/latest/markdown/podman-container.unit.5.html)
 
 ### 3. Instalação das unidades e migração
 
@@ -449,7 +459,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://patrimonio.higorlino.dev/mcp
 | `portfolio_holdings` | Posições consolidadas com custódia por conta, PM e preço mais recente. |
 | `recent_transactions` | Filtros opcionais `from` e `to` inclusivos (AAAA-MM-DD), `account` (ID), `symbol`, `limit` (1–100) e `offset`. |
 | `recent_quotes` | Cotações em reais com fonte e data, filtros opcionais `symbol` e `limit` (1–100). |
-| `asset_detail` | Histórico e lançamentos do `symbol`. Notícias retornam `null` enquanto faltar a tabela compatível ou a permissão de leitura. Se a tabela chegar depois, execute `GRANT SELECT ON public.news_items TO patrimonio_ro` como proprietário. |
+| `asset_detail` | Histórico, lançamentos e as 5 notícias mais recentes do `symbol`. |
+| `recent_news` | Notícias e comunicados de RI coletados, filtros opcionais `symbol` e `limit` (1–100). Resumos são trechos das páginas, não recomendação. A migração `create_news_tables` concede `SELECT` em `news_items` à `patrimonio_ro` quando a role já existe. |
 | `system_status` | Última execução por job e cota por provedor. |
 
 Para os testes de integração, use um cluster PostgreSQL descartável sem a role, com `DATABASE_URL` de administrador apontando para um banco vazio. Rode `cargo run -- migrate` e `MCP_TEST_DATABASE_URL="$DATABASE_URL" cargo test -p patrimonio-mcp -- --include-ignored`. A CI executa esses testes separadamente. As fixtures e a criação da role ficam em transações revertidas ao desconectar.
