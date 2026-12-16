@@ -24,6 +24,8 @@ pub struct NewAccount {
     pub kind: AccountKind,
     #[validate(max_length(2000))]
     pub notes: Option<String>,
+    #[serde(default)]
+    pub excluded_from_net_worth: bool,
 }
 
 /// Corpo do PATCH vindo da grade: só os campos alterados chegam.
