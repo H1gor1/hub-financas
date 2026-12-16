@@ -1139,15 +1139,16 @@ async fn pluggy_only_keeps_every_batch_yield_and_file_import_drops_reserve_ones(
 
 /// Itens conectados pelo conector "Meu Pluggy": o banco vem do código COMPE ou do nome das contas.
 fn meu_pluggy_snapshot() -> serde_json::Value {
-    let account = |id: &str, item: &str, kind: &str, subtype: &str, name: &str, balance: f64, bank: serde_json::Value| {
-        json!({
-            "account": {
-                "id": id, "itemId": item, "type": kind, "subtype": subtype, "name": name,
-                "currencyCode": "BRL", "balance": balance, "bankData": bank
-            },
-            "bills": [], "transactions": []
-        })
-    };
+    let account =
+        |id: &str, item: &str, kind: &str, subtype: &str, name: &str, balance: f64, bank: serde_json::Value| {
+            json!({
+                "account": {
+                    "id": id, "itemId": item, "type": kind, "subtype": subtype, "name": name,
+                    "currencyCode": "BRL", "balance": balance, "bankData": bank
+                },
+                "bills": [], "transactions": []
+            })
+        };
     json!([
         {
             "item_id": "item-inter", "investments": [],
@@ -1262,12 +1263,18 @@ async fn meu_pluggy_items_use_the_real_bank_and_readable_names(app: Application)
     };
 
     let (account, institution) = by_pluggy("inter-chk").await;
-    assert_eq!((account.id, account.name.as_str(), account.institution_id), (generated.id, "Conta Inter", inter.id));
+    assert_eq!(
+        (account.id, account.name.as_str(), account.institution_id),
+        (generated.id, "Conta Inter", inter.id)
+    );
     assert_eq!(institution, "Inter");
     let (account, institution) = by_pluggy("inter-cc").await;
     assert_eq!((account.name.as_str(), institution.as_str()), ("Cartão Inter", "Inter"));
     let (account, institution) = by_pluggy("nu-cc").await;
-    assert_eq!((account.name.as_str(), institution.as_str()), ("Cartão Nubank", "Nubank"));
+    assert_eq!(
+        (account.name.as_str(), institution.as_str()),
+        ("Cartão Nubank", "Nubank")
+    );
     let (account, _) = by_pluggy("nu-chk").await;
     assert_eq!(account.name, "Conta Nubank");
 

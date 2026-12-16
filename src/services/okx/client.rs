@@ -19,8 +19,9 @@ use serde::de::DeserializeOwned;
 
 use super::signing::{format_timestamp, sign_get, validate_read_only_perm};
 use super::types::{
-    AccountConfig, AssetValuation, Bill, ConvertTrade, Deposit, FiatOrder, Fill, FundingBalance, FundingBill, OkxEnvelope, OkxError, OpenPosition, Paginated,
-    SavingsBalance, TradingBalanceAccount, Withdrawal, sanitize_external_text,
+    AccountConfig, AssetValuation, Bill, ConvertTrade, Deposit, FiatOrder, Fill, FundingBalance, FundingBill,
+    OkxEnvelope, OkxError, OpenPosition, Paginated, SavingsBalance, TradingBalanceAccount, Withdrawal,
+    sanitize_external_text,
 };
 use crate::config::services::{Okx, OkxCredentials};
 

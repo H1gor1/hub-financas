@@ -159,7 +159,11 @@ pub async fn run_with_ptax(
     // endpoints podem não valer para a conta ou região, então a falha vira aviso.
     let funding_bills_page = optional_source("asset/bills-history", client.funding_bills().await, &mut warnings);
     let converts_page = optional_source("asset/convert/history", client.convert_history().await, &mut warnings);
-    let fiat_deposits_page = optional_source("fiat/deposit-order-history", client.fiat_deposits().await, &mut warnings);
+    let fiat_deposits_page = optional_source(
+        "fiat/deposit-order-history",
+        client.fiat_deposits().await,
+        &mut warnings,
+    );
     let fiat_withdrawals_page = optional_source(
         "fiat/withdrawal-order-history",
         client.fiat_withdrawals().await,
@@ -248,10 +252,20 @@ pub async fn run_with_ptax(
             ignored += 1;
             continue;
         }
-        collect_outcome(candidate_from_fiat(account.id, order, true), &mut candidates, &mut pending_conversion, &mut ignored);
+        collect_outcome(
+            candidate_from_fiat(account.id, order, true),
+            &mut candidates,
+            &mut pending_conversion,
+            &mut ignored,
+        );
     }
     for order in &fiat_withdrawals_page.items {
-        collect_outcome(candidate_from_fiat(account.id, order, false), &mut candidates, &mut pending_conversion, &mut ignored);
+        collect_outcome(
+            candidate_from_fiat(account.id, order, false),
+            &mut candidates,
+            &mut pending_conversion,
+            &mut ignored,
+        );
     }
 
     for deposit in deposits_page.items {
@@ -1252,7 +1266,8 @@ fn fills_from_funding_bills(bills: &[FundingBill], converts_available: bool) -> 
     let mut groups: std::collections::BTreeMap<(String, String), Vec<&FundingBill>> = Default::default();
     for bill in bills {
         let bill_type = bill.bill_type.trim();
-        if is_funding_trade(bill_type, converts_available) && parse_decimal(&bill.bal_chg).is_some_and(|v| !v.is_zero()) {
+        if is_funding_trade(bill_type, converts_available) && parse_decimal(&bill.bal_chg).is_some_and(|v| !v.is_zero())
+        {
             groups
                 .entry((bill_type.to_string(), bill.ts.trim().to_string()))
                 .or_default()
@@ -1273,7 +1288,8 @@ fn fills_from_funding_bills(bills: &[FundingBill], converts_available: bool) -> 
             ([quote], [base]) => {
                 let quote_chg = parse_decimal(&quote.bal_chg).unwrap_or_default();
                 let base_chg = parse_decimal(&base.bal_chg).unwrap_or_default();
-                (quote_chg.is_sign_negative() != base_chg.is_sign_negative()).then_some((quote, base, quote_chg, base_chg))
+                (quote_chg.is_sign_negative() != base_chg.is_sign_negative())
+                    .then_some((quote, base, quote_chg, base_chg))
             }
             _ => None,
         };
@@ -1341,12 +1357,32 @@ fn candidate_from_fiat(account_id: i64, order: &FiatOrder, deposit: bool) -> Con
         .map(|fee| fee.abs())
         .unwrap_or_default();
     let (kind, gross, fees, notes) = if deposit {
-        (TransactionKind::Contribution, amount, Decimal::ZERO, format!("OKX depósito PIX/fiat BRL #{}", order.ord_id))
+        (
+            TransactionKind::Contribution,
+            amount,
+            Decimal::ZERO,
+            format!("OKX depósito PIX/fiat BRL #{}", order.ord_id),
+        )
     } else {
-        (TransactionKind::Withdrawal, amount + fee, fee, format!("OKX saque PIX/fiat BRL #{}", order.ord_id))
+        (
+            TransactionKind::Withdrawal,
+            amount + fee,
+            fee,
+            format!("OKX saque PIX/fiat BRL #{}", order.ord_id),
+        )
     };
     let notes = Some(notes);
-    let content_hash = content_hash(kind, trade_date, None, None, Some(gross), fees, "BRL", None, notes.as_deref());
+    let content_hash = content_hash(
+        kind,
+        trade_date,
+        None,
+        None,
+        Some(gross),
+        fees,
+        "BRL",
+        None,
+        notes.as_deref(),
+    );
     ConversionOutcome::Ready(vec![OkxCandidate {
         timestamp_ms,
         sort_tiebreaker: format!("{label}:{}", order.ord_id),

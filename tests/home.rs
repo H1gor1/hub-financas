@@ -153,7 +153,11 @@ async fn total_counts_bank_accounts_and_savings_once_and_subtracts_card_debt(app
         async move {
             create!(BankMovement {
                 account_id,
-                kind: if opening { BankMovementKind::Adjustment } else { BankMovementKind::Expense },
+                kind: if opening {
+                    BankMovementKind::Adjustment
+                } else {
+                    BankMovementKind::Expense
+                },
                 status,
                 posted_on: on,
                 amount,
@@ -166,16 +170,64 @@ async fn total_counts_bank_accounts_and_savings_once_and_subtracts_card_debt(app
             .unwrap()
         }
     };
-    movement(checking.id, date(2026, 11, 9), "300", MovementStatus::Posted, true, "c-open").await;
-    movement(checking.id, date(2026, 11, 10), "-94.50", MovementStatus::Posted, false, "c-1").await;
+    movement(
+        checking.id,
+        date(2026, 11, 9),
+        "300",
+        MovementStatus::Posted,
+        true,
+        "c-open",
+    )
+    .await;
+    movement(
+        checking.id,
+        date(2026, 11, 10),
+        "-94.50",
+        MovementStatus::Posted,
+        false,
+        "c-1",
+    )
+    .await;
     // Pendente em conta corrente ainda não saiu do saldo.
-    movement(checking.id, date(2026, 11, 11), "-10", MovementStatus::Pending, false, "c-2").await;
+    movement(
+        checking.id,
+        date(2026, 11, 11),
+        "-10",
+        MovementStatus::Pending,
+        false,
+        "c-2",
+    )
+    .await;
     // Cofrinho: um único lançamento de saldo, datado no dia da sincronização.
-    movement(savings.id, date(2026, 12, 15), "7656.19", MovementStatus::Posted, true, "s-open").await;
+    movement(
+        savings.id,
+        date(2026, 12, 15),
+        "7656.19",
+        MovementStatus::Posted,
+        true,
+        "s-open",
+    )
+    .await;
     movement(card.id, date(2026, 11, 20), "-50", MovementStatus::Posted, false, "k-1").await;
     // Parcela futura do cartão já é dívida.
-    movement(card.id, date(2027, 1, 10), "-26.33", MovementStatus::Pending, false, "k-2").await;
-    let mut deleted = movement(checking.id, date(2026, 11, 12), "-999", MovementStatus::Posted, false, "c-3").await;
+    movement(
+        card.id,
+        date(2027, 1, 10),
+        "-26.33",
+        MovementStatus::Pending,
+        false,
+        "k-2",
+    )
+    .await;
+    let mut deleted = movement(
+        checking.id,
+        date(2026, 11, 12),
+        "-999",
+        MovementStatus::Posted,
+        false,
+        "c-3",
+    )
+    .await;
     laravel::model::update!(deleted {
         deleted_at: laravel::now()
     })

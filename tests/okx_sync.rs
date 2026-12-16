@@ -780,7 +780,11 @@ async fn reconciliation_uses_consolidated_date_brl_cash_and_live_get_never_write
             .await
             .unwrap()
             .into_iter()
-            .filter(|tx| tx.notes.as_deref().is_some_and(|notes| notes.starts_with("Ajuste automático")))
+            .filter(|tx| {
+                tx.notes
+                    .as_deref()
+                    .is_some_and(|notes| notes.starts_with("Ajuste automático"))
+            })
             .collect::<Vec<_>>()
     };
     let adjustments = automatic().await;
@@ -1346,7 +1350,10 @@ async fn okx_pay_purchases_pix_and_converts_enter_the_ledger_and_the_rest_is_ali
             "okx.test/api/v5/account/balance*",
             okx_ok(json!([{ "details": [{ "ccy": "BTC", "eq": "0.0017" }, { "ccy": "BRL", "eq": "90" }] }])),
         )
-        .with("okx.test/api/v5/asset/balances*", okx_ok(json!([{ "ccy": "USDT", "bal": "20" }])))
+        .with(
+            "okx.test/api/v5/asset/balances*",
+            okx_ok(json!([{ "ccy": "USDT", "bal": "20" }])),
+        )
         .with("okx.test/api/v5/finance/savings/balance*", okx_ok(json!([])))
         .with(
             "okx.test/api/v5/asset/asset-valuation*",
@@ -1362,16 +1369,30 @@ async fn okx_pay_purchases_pix_and_converts_enter_the_ledger_and_the_rest_is_ali
 
     // PIX (800), fill BTC (2 pernas), compra OKX Pay pareada (2 pernas) e conversão USDT (2 pernas).
     assert_eq!(first.inserted, 7, "{first:?}");
-    assert!(first.warnings.iter().any(|w| w.contains("OKX Pay")), "{:?}", first.warnings);
+    assert!(
+        first.warnings.iter().any(|w| w.contains("OKX Pay")),
+        "{:?}",
+        first.warnings
+    );
     // Só o BTC sem par na API é alinhado; BRL e USDT já batem pelos lançamentos reais.
     assert_eq!(first.aligned.len(), 1, "{:?}", first.aligned);
     assert_eq!(first.aligned[0].currency, "BTC");
     assert_eq!(first.aligned[0].computed_before, "0.0012");
     assert_eq!(first.reconciliation.divergences_count, 0, "{:?}", first.reconciliation);
 
-    let btc = Asset::query().filter(Asset::symbol.eq("BTC")).first().await.unwrap().unwrap();
+    let btc = Asset::query()
+        .filter(Asset::symbol.eq("BTC"))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(decimal(&latest_position(btc.id).await.quantity), dec!(0.0017));
-    let usdt = Asset::query().filter(Asset::symbol.eq("USDT")).first().await.unwrap().unwrap();
+    let usdt = Asset::query()
+        .filter(Asset::symbol.eq("USDT"))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(decimal(&latest_position(usdt.id).await.quantity), dec!(20));
     let adjustment = Transaction::query()
         .filter(Transaction::kind.eq(TransactionKind::PositionAdjustment))
