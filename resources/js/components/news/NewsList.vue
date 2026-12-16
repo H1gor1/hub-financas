@@ -32,12 +32,13 @@ defineProps<{ items: NewsCard[]; assets?: Record<number, NewsAsset>; compact?: b
                     <strong v-if="assets && item.asset_id && assets[item.asset_id]" class="text-ink">{{
                         assets[item.asset_id].symbol
                     }}</strong>
-                    <span class="truncate">{{ item.host }}</span>
-                    <span aria-hidden="true">·</span>
-                    <span class="shrink-0">{{ newsDate(item) }}</span>
-                    <span v-if="item.kind === 'source'" class="shrink-0 rounded-full bg-control px-2 py-0.5">RI</span>
+                    <span class="min-w-0 truncate">{{ item.host }}</span>
+                    <span v-if="item.kind === 'source'" class="ml-auto shrink-0 rounded-full bg-control px-2 py-0.5"
+                        >RI</span
+                    >
                 </span>
                 <strong class="block leading-snug group-hover:underline">{{ item.title }}</strong>
+                <small class="mt-1 block text-xs text-secondary">{{ newsDate(item) }}</small>
                 <p v-if="item.summary && !compact" class="mt-2 text-sm leading-relaxed text-secondary">
                     {{ item.summary }}
                 </p>

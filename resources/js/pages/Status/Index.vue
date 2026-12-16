@@ -56,11 +56,8 @@ function reload() {
 <template>
     <AppLayout title="Status">
         <section class="mx-auto max-w-3xl space-y-6 py-8">
-            <div class="flex flex-wrap items-end justify-between gap-3">
-                <div>
-                    <h1 class="text-3xl font-semibold">Status</h1>
-                    <p class="mt-1 text-secondary">Integrações, cotas gratuitas e execuções automáticas.</p>
-                </div>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <p class="text-secondary">Integrações, cotas gratuitas e execuções automáticas.</p>
                 <button
                     type="button"
                     class="btn btn-control min-h-11"

@@ -185,8 +185,8 @@ function host(url: string) {
             </div>
 
             <section class="space-y-3">
-                <div class="flex items-center justify-between gap-3">
-                    <h2 class="section-title">Páginas de RI acompanhadas</h2>
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <h2 class="section-title">Páginas de RI</h2>
                     <button
                         type="button"
                         class="btn btn-control min-h-11"
@@ -215,7 +215,7 @@ function host(url: string) {
                         :asset-class="source.asset_id ? optionsById[source.asset_id]?.class : null"
                     />
                     <div class="min-w-0 flex-1">
-                        <strong class="block truncate">{{ source.label }}</strong>
+                        <strong class="block leading-snug">{{ source.label }}</strong>
                         <small class="block truncate text-secondary">
                             {{ host(source.url) }} · a cada {{ source.min_interval_hours }} h
                         </small>
