@@ -1640,3 +1640,85 @@ async fn pix_withdrawal_listed_in_both_histories_is_imported_once(app: Applicati
         report.reconciliation
     );
 }
+
+#[laravel::test(app = app_with_okx)]
+async fn okx_pay_balance_informed_by_hand_is_left_alone_by_the_okx_sync(app: Application) {
+    let ptax = FixedPtaxProvider { rate: Some(dec!(5.5)) };
+    let first_http = okx_session_with_funding(json!([]));
+    let first = sync::run_with_ptax(&okx_config(&app), None, "higor", &ptax)
+        .await
+        .unwrap();
+    drop(first_http);
+    let okx = Account::query()
+        .filter(Account::id.eq(first.account_id))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+
+    let pay = laravel::model::create!(Account {
+        institution_id: okx.institution_id,
+        name: "OKX Pay",
+        kind: app::models::AccountKind::Crypto
+    })
+    .await
+    .unwrap();
+    let queue = queue::fake();
+    via_proxy(app.post(format!("/accounts/{}/holdings", pay.id)))
+        .json(json!({ "symbol": "BTC", "quantity": "0.5" }))
+        .await
+        .assert_redirect();
+    drop(queue);
+    let btc = Asset::query()
+        .filter(Asset::symbol.eq("BTC"))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    app::services::ledger::recalculate(btc.id).await.unwrap();
+
+    let _second_http = okx_session_with_funding(json!([]));
+    let second = sync::run_with_ptax(&okx_config(&app), None, "higor", &ptax)
+        .await
+        .unwrap();
+
+    // A OKX continua com 0,0007 (o OKX Pay não entra na conciliação dela) e nada é realinhado.
+    assert_eq!(second.account_id, okx.id);
+    assert_eq!((second.inserted, second.aligned.len()), (0, 0), "{second:?}");
+    assert_eq!(
+        second.reconciliation.divergences_count, 0,
+        "{:?}",
+        second.reconciliation
+    );
+    let pay_entries = Transaction::query()
+        .filter(Transaction::account_id.eq(pay.id) & Transaction::deleted_at.is_null())
+        .get()
+        .await
+        .unwrap();
+    assert_eq!(pay_entries.len(), 1);
+    assert_eq!(pay_entries[0].origin, Origin::Manual);
+    // O "antes" é da própria conta OKX Pay, não o BTC que está na OKX.
+    assert!(
+        pay_entries[0]
+            .notes
+            .as_deref()
+            .unwrap()
+            .contains("antes 0, diferença +0.5")
+    );
+
+    let latest = latest_position(btc.id).await;
+    assert_eq!(decimal(&latest.quantity), dec!(0.5007));
+    for (account_id, expected) in [(okx.id, dec!(0.0007)), (pay.id, dec!(0.5))] {
+        let position = PositionDaily::query()
+            .filter(
+                PositionDaily::asset_id.eq(btc.id)
+                    & PositionDaily::account_id.eq(account_id)
+                    & PositionDaily::on_date.eq(latest.on_date),
+            )
+            .first()
+            .await
+            .unwrap()
+            .expect("posição da conta");
+        assert_eq!(decimal(&position.quantity), expected);
+    }
+}
