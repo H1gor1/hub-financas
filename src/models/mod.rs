@@ -3,6 +3,7 @@ mod asset;
 mod import;
 mod institution;
 mod meal_card;
+mod news;
 mod origin;
 mod pluggy_item;
 mod position;
@@ -19,6 +20,7 @@ pub use import::{
 };
 pub use institution::{Institution, InstitutionKind};
 pub use meal_card::{MealCard, MealCardEntry, MealCardKind, MealCategory, MealEntryKind};
+pub use news::{NewsItem, NewsKind, NewsSource};
 pub use origin::Origin;
 pub use pluggy_item::PluggyItem;
 pub use position::{PositionDaily, RealizedGain};

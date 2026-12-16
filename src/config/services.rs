@@ -41,6 +41,20 @@ pub struct Ptax {
     pub base_url: Option<String>,
 }
 
+/// Firecrawl self-hosted no notebook `serverlocal` (ex.: `http://10.77.0.2:3002`, só pelo WireGuard).
+/// Vazio desliga as notícias sem nenhuma requisição.
+#[derive(Clone, Debug, Section)]
+pub struct Firecrawl {
+    #[env("FIRECRAWL_URL")]
+    pub base_url: Option<String>,
+}
+
+impl Firecrawl {
+    pub fn url(&self) -> Option<String> {
+        non_empty(self.base_url.as_deref())
+    }
+}
+
 /// Credenciais da OKX API v5 (exclusivamente somente leitura), lidas de secrets/env.
 #[derive(Clone, Section)]
 pub struct Okx {

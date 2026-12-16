@@ -322,11 +322,14 @@ pub fn url_key(raw: &str) -> Option<String> {
     Some(key)
 }
 
+/// Agentes do grupo e suas regras (`true` = `Allow`).
+type RobotsGroup = (Vec<String>, Vec<(bool, String)>);
+
 /// Lê o `robots.txt`: usa o grupo do agente (se houver) ou o `*`; a regra mais longa vence e,
 /// no empate, `Allow` vence `Disallow` (RFC 9309).
 pub fn robots_allows(robots: &str, agent: &str, path: &str) -> bool {
     let agent = agent.to_ascii_lowercase();
-    let mut groups: Vec<(Vec<String>, Vec<(bool, String)>)> = Vec::new();
+    let mut groups: Vec<RobotsGroup> = Vec::new();
     let mut collecting_agents = false;
     for line in robots.lines() {
         let line = line.split('#').next().unwrap_or_default().trim();
