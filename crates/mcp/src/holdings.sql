@@ -5,9 +5,14 @@ WITH latest AS (
     SELECT a.symbol, a.name, a.class::text AS class, p.quantity, p.avg_price, round(p.total_cost, 2) AS total_cost,
            coalesce(q.brl, b.close_price) AS last_price, coalesce(q.on_date, b.snapshot_on) AS price_on,
            coalesce(q.source, CASE WHEN b.close_price IS NOT NULL THEN 'b3_snapshot' END) AS price_source,
-           (SELECT json_agg(json_build_object('id', c.id, 'name', c.name, 'quantity', d.quantity) ORDER BY c.id)
+           (SELECT json_agg(json_build_object('id', c.id, 'name', c.name, 'quantity', d.quantity,
+                                              'excluded_from_net_worth', c.excluded_from_net_worth) ORDER BY c.id)
             FROM positions_daily d JOIN accounts c ON c.id = d.account_id
-            WHERE d.asset_id = a.id AND d.on_date = p.on_date AND d.quantity > 0) AS accounts
+            WHERE d.asset_id = a.id AND d.on_date = p.on_date AND d.quantity > 0) AS accounts,
+           -- Quantidade em contas fora do patrimônio (ex.: guardada para outra pessoa).
+           (SELECT coalesce(sum(d.quantity), 0)
+            FROM positions_daily d JOIN accounts c ON c.id = d.account_id
+            WHERE d.asset_id = a.id AND d.on_date = p.on_date AND c.excluded_from_net_worth) AS excluded_quantity
     FROM latest p JOIN assets a ON a.id = p.asset_id
     LEFT JOIN LATERAL (
         SELECT brl, on_date, source FROM market_prices_brl

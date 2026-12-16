@@ -94,14 +94,14 @@ impl Portfolio {
 
 #[tool_router]
 impl Portfolio {
-    /// Patrimônio total (investimentos + contas − dívida de cartão), investimentos por classe, saldo por conta, custo, resultado em reais e percentual e ativos sem preço.
+    /// Patrimônio total (investimentos + contas − dívida de cartão), investimentos por classe, saldo por conta, custo, resultado em reais e percentual e ativos sem preço. Contas marcadas como fora do patrimônio (dinheiro de terceiros) não entram nos totais; o valor delas vem em set_aside.
     #[tool(annotations(read_only_hint = true))]
     async fn portfolio_summary(&self) -> Result<String, ErrorData> {
         self.query(concat!(include_str!("holdings.sql"), include_str!("summary.sql")), &[])
             .await
     }
 
-    /// Posições por ativo, custódia, quantidade, preço médio, custo, cotação e resultado.
+    /// Posições por ativo, custódia, quantidade, preço médio, custo, cotação e resultado. excluded_quantity é a parte em contas fora do patrimônio.
     #[tool(annotations(read_only_hint = true))]
     async fn portfolio_holdings(&self) -> Result<String, ErrorData> {
         self.query(

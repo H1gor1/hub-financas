@@ -98,12 +98,16 @@ async fn valid_bearer_lists_and_calls_portfolio_tools() {
     db.batch_execute("
     INSERT INTO institutions(id,name,kind) VALUES(81,'Teste','bank');
     INSERT INTO accounts(id,institution_id,name,kind) VALUES(71,81,'Conta teste','checking');
+    INSERT INTO accounts(id,institution_id,name,kind,excluded_from_net_worth) VALUES(72,81,'De terceiros','savings',true);
     INSERT INTO assets(id,symbol,name,class) VALUES(61,'ABC3','Teste','stock'),(62,'XYZ','Outro','crypto');
     INSERT INTO positions_daily(asset_id,on_date,quantity,total_cost,avg_price) VALUES
     (61,'2025-01-01',2,10,5),(62,'2025-01-01',1,9,9);
+    INSERT INTO positions_daily(asset_id,account_id,on_date,quantity,total_cost,avg_price) VALUES
+    (61,72,'2025-01-01',1,5,5);
     INSERT INTO prices(asset_id,on_date,close,currency,source,fetched_at) VALUES(61,'2025-01-02',7,'BRL','manual',now());
     INSERT INTO transactions(account_id,trade_date,kind,gross_amount) VALUES
-    (71,'2025-01-01','contribution',10),(71,'2025-02-01','withdrawal',4);
+    (71,'2025-01-01','contribution',10),(71,'2025-02-01','withdrawal',4),
+    (72,'2025-01-01','contribution',100);
     SET LOCAL ROLE patrimonio_ro;").await.unwrap();
     let app = router(db, "synthetic");
     let cross_origin = Request::post("/mcp")
@@ -133,8 +137,10 @@ async fn valid_bearer_lists_and_calls_portfolio_tools() {
         let data: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
         match name {
             "portfolio_summary" => {
-                assert_eq!(data["total"].as_f64(), Some(20.0));
-                assert_eq!(data["by_class"]["stock"].as_f64(), Some(14.0));
+                // Metade do ABC3 e os 100 em dinheiro estão na conta fora do patrimônio.
+                assert_eq!(data["total"].as_f64(), Some(13.0));
+                assert_eq!(data["by_class"]["stock"].as_f64(), Some(7.0));
+                assert_eq!(data["set_aside"].as_f64(), Some(107.0));
                 assert_eq!(data["unpriced_cost"].as_f64(), Some(9.0));
             }
             "recent_transactions" => assert_eq!(data.as_array().unwrap().len(), 1),
