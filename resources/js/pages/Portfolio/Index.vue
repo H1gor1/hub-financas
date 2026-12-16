@@ -12,6 +12,7 @@ import { assetClasses } from '@/lib/labels';
 import { money, valuesHidden } from '@/lib/privacy';
 import { usePortfolioSync, type SyncStatus } from '@/lib/portfolio-sync';
 import { notify } from '@/lib/toast';
+import type { NewsCard } from '@/lib/news';
 interface Summary {
     total_cost: string;
     market_value: string;
@@ -25,6 +26,7 @@ const props = defineProps<{
     prices: Prices;
     sync_status: SyncStatus;
     quote_budget: { remaining: number; reserve: number };
+    news: Record<number, NewsCard[]>;
 }>();
 const refresh = useForm({ use_reserve: false });
 const okxSync = useForm({});
@@ -170,7 +172,7 @@ const allocation = computed(() => {
                     OKX · {{ status.okx.pending }} pendências de conversão para reais (PTAX ou par sem cotação)
                 </p>
             </div>
-            <HoldingsList :holdings="holdings" :prices="prices" />
+            <HoldingsList :holdings="holdings" :prices="prices" :news="news" />
             <p class="mt-5 text-sm text-secondary">
                 Cota mensal estimada da brapi: {{ quote_budget.remaining }}. Selecione um ativo para ver a data e os
                 detalhes do último preço.

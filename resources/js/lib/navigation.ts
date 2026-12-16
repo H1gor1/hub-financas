@@ -33,6 +33,11 @@ export const navigation: NavGroup[] = [
                 icon: 'M7 3.5h7l4.5 4.5v12.5H7ZM14 3.5V8h4.5M10 12.5h5.5M10 16h5.5',
             },
             { href: '/meal-cards', label: 'Cartão alimentação', icon: 'M3.5 6.5h17v11h-17ZM3.5 10.5h17M7 14.5h4' },
+            {
+                href: '/news',
+                label: 'Notícias',
+                icon: 'M5 5.5h11.5v13a1.5 1.5 0 0 0 1.5 1.5H6.5A1.5 1.5 0 0 1 5 18.5ZM16.5 9.5H20v9a1.5 1.5 0 0 1-3 0M8 9h5.5M8 12.5h5.5M8 16h3.5',
+            },
         ],
     },
     {
@@ -53,6 +58,7 @@ export const navigation: NavGroup[] = [
                 label: 'Conexões',
                 icon: 'M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
             },
+            { href: '/status', label: 'Status', icon: 'M3.5 12.5h4l2.5-6 4 11 2.5-5h4' },
         ],
     },
     {

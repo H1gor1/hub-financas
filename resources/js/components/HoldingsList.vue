@@ -8,8 +8,10 @@ import { assetClasses } from '@/lib/labels';
 import { MASKED_QUANTITY, money, valuesHidden } from '@/lib/privacy';
 import AssetAvatar from './AssetAvatar.vue';
 import PanelDialog from './PanelDialog.vue';
+import NewsList from './news/NewsList.vue';
+import type { NewsCard } from '@/lib/news';
 
-const props = defineProps<{ holdings: Holding[]; prices: Prices }>();
+const props = defineProps<{ holdings: Holding[]; prices: Prices; news?: Record<number, NewsCard[]> }>();
 const largestMove = computed(() => {
     if (valuesHidden.value || props.holdings.length < 2) return;
     let highest = 0;
@@ -109,5 +111,13 @@ function variation(prices: string[]) {
                 {{ selected.result_pct ? '(' + formatSigned(selected.result_pct, 'percent', 2) + ')' : '' }}
             </dd>
         </dl>
+        <section v-if="news" class="mt-6">
+            <div class="mb-3 flex items-baseline justify-between gap-3">
+                <h3 class="font-semibold">Notícias</h3>
+                <Link :href="`/news?asset=${selected.asset_id}`" class="text-sm underline">Ver todas</Link>
+            </div>
+            <NewsList v-if="news[selected.asset_id]?.length" :items="news[selected.asset_id]" compact />
+            <p v-else class="text-sm text-secondary">Nenhuma notícia coletada para este ativo ainda.</p>
+        </section>
     </PanelDialog>
 </template>

@@ -25,7 +25,16 @@ describe('navigation', () => {
     it('reúne as páginas principais e as antigas "Mais opções" sem repetir destino', () => {
         const hrefs = navigation.flatMap((group) => group.items.map((item) => item.href));
         expect(new Set(hrefs).size).toBe(hrefs.length);
-        for (const href of ['/', '/portfolio', '/transactions', '/accounts', '/connections', '/imports/review']) {
+        for (const href of [
+            '/',
+            '/portfolio',
+            '/transactions',
+            '/accounts',
+            '/connections',
+            '/imports/review',
+            '/news',
+            '/status',
+        ]) {
             expect(hrefs).toContain(href);
         }
     });
