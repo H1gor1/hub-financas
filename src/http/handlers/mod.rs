@@ -3,6 +3,7 @@ pub mod accounts;
 pub mod asset_logos;
 pub mod assets;
 pub mod bank_movements;
+pub mod connection_syncs;
 pub mod connections;
 pub mod imports;
 pub mod institutions;

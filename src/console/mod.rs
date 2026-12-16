@@ -3,7 +3,7 @@ pub mod statements;
 
 use laravel::schedule::{self, Schedule};
 
-use crate::jobs::{SyncBrapiQuotes, SyncCoinGeckoLogos, SyncCoinGeckoQuotes, SyncOkx, SyncPtaxRates};
+use crate::jobs::{SyncBrapiQuotes, SyncCoinGeckoLogos, SyncCoinGeckoQuotes, SyncOkx, SyncPluggy, SyncPtaxRates};
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
@@ -32,6 +32,12 @@ fn schedule(schedule: &mut Schedule) {
     schedule
         .job(SyncOkx::default())
         .daily_at("11:40")
+        .without_overlapping()
+        .on_one_runner();
+    // 08:45 America/Sao_Paulo = 11:45 UTC: sincroniza itens Pluggy cadastrados.
+    schedule
+        .job(SyncPluggy::default())
+        .daily_at("11:45")
         .without_overlapping()
         .on_one_runner();
 }

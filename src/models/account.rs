@@ -29,6 +29,7 @@ pub struct Account {
     pub kind: AccountKind,
     pub bank_code: Option<String>,
     pub account_number: Option<String>,
+    pub pluggy_account_id: Option<String>,
     pub closing_day: Option<i16>,
     pub due_day: Option<i16>,
     pub credit_limit: Option<Decimal>,

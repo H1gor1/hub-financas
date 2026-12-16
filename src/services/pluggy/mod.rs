@@ -1,3 +1,10 @@
+//! Integração Pluggy Open Finance: cliente HTTP, sincronização idempotente para o modelo
+//! de extratos/faturas e conferência contra dumps locais (`pluggy:dump`).
+
+pub mod matching;
+pub mod reconcile;
+pub mod sync;
+
 use crate::config::services::Pluggy;
 use laravel::{http::client, prelude::*};
 use providers::{

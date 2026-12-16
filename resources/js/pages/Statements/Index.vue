@@ -59,6 +59,7 @@ interface Movement {
     account_id: number;
     statement_id: number | null;
     source: string;
+    status?: string;
     kind: string;
     posted_on: string;
     amount: string;
@@ -528,6 +529,12 @@ function formatCycleLabel(cycle: string): string {
                                         class="rounded-full bg-control px-2 py-0.5 text-[11px] font-medium text-secondary"
                                     >
                                         {{ m.installment_number }}/{{ m.installment_total }}
+                                    </span>
+                                    <span
+                                        v-if="m.status === 'pending'"
+                                        class="rounded-full bg-control px-2 py-0.5 text-[11px] font-medium text-negative"
+                                    >
+                                        Pendente
                                     </span>
                                     <span
                                         v-if="m.is_internal_transfer"

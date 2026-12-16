@@ -37,12 +37,21 @@ pub enum BankMovementKind {
     Adjustment,
 }
 
+/// Situação de liquidação da movimentação (Pluggy distingue `PENDING` de `POSTED`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum MovementStatus {
+    Posted,
+    Pending,
+}
+
 /// Um ciclo/fatura mensal de cartão de crédito (ligado a uma `Account` com `kind = credit_card`).
 #[model]
 pub struct CreditCardStatement {
     pub id: i64,
     pub account_id: i64,
     pub cycle_month: String,
+    pub external_id: Option<String>,
     pub period_start: Option<Date>,
     pub period_end: Option<Date>,
     pub due_date: Option<Date>,
@@ -72,6 +81,8 @@ pub struct BankMovement {
     pub import_batch_id: Option<i64>,
     #[default]
     pub source: MovementSource,
+    #[default]
+    pub status: MovementStatus,
     pub kind: BankMovementKind,
     pub posted_on: Date,
     pub amount: Decimal,

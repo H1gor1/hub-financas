@@ -86,17 +86,20 @@ struct Cursor<T> {
     next: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Snapshot {
     pub item_id: String,
     pub accounts: Vec<AccountSnapshot>,
+    #[serde(default)]
     pub investments: Vec<Box<RawValue>>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct AccountSnapshot {
     pub account: Box<RawValue>,
+    #[serde(default)]
     pub transactions: Vec<Box<RawValue>>,
+    #[serde(default)]
     pub bills: Vec<Box<RawValue>>,
 }
 

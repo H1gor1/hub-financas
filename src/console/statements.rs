@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 use laravel::console::{Console, command};
+use providers::pluggy::Snapshot;
 
+use crate::services::pluggy::reconcile;
 use crate::services::statements::preview::{PreviewOptions, StatementUpload, preview_files};
 use crate::services::statements::{confirm, query, save_owner_name};
 
@@ -149,4 +151,88 @@ pub async fn import_statements(
     }
 
     Ok(0)
+}
+
+/// Compara o dump local do `pluggy:dump` contra as movimentações importadas de arquivo
+/// (por conta/cartão e mês) e gera relatório Markdown de conferência.
+#[command("statements:reconcile-pluggy")]
+pub async fn reconcile_pluggy(
+    /// Caminho do arquivo JSON gerado pelo `pluggy:dump`. Se omitido, usa o mais recente em `.superpowers/sdd/fase-3/pluggy-dump/`.
+    dump: Option<PathBuf>,
+    /// Caminho do relatório Markdown de conferência.
+    #[arg(long, default_value = ".superpowers/sdd/fase-3/conferencia-pluggy.md")]
+    report: PathBuf,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let dump_path = match dump {
+        Some(path) => path,
+        None => match find_latest_pluggy_dump().await? {
+            Some(path) => path,
+            None => {
+                console.error(
+                    "Nenhum dump encontrado em .superpowers/sdd/fase-3/pluggy-dump/. Informe o caminho ou rode `pluggy:dump`.",
+                );
+                return Ok(1);
+            }
+        },
+    };
+
+    let raw = tokio::fs::read_to_string(&dump_path).await?;
+    let snapshots: Vec<Snapshot> = serde_json::from_str(&raw)?;
+    console.info(format!(
+        "Conferindo {} item(ns) de {} contra os extratos importados...",
+        snapshots.len(),
+        dump_path.display()
+    ));
+
+    let (totals, md) = reconcile::reconcile_snapshots(&snapshots).await?;
+
+    if let Some(parent) = report.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    tokio::fs::write(&report, md).await?;
+
+    console.table(
+        [
+            "Contas",
+            "Conciliados",
+            "Só arquivo",
+            "Só Pluggy",
+            "Pendentes",
+            "Div. data",
+            "Div. valor",
+            "Div. sinal",
+        ],
+        [[
+            totals.accounts_checked.to_string(),
+            totals.matched_exact.to_string(),
+            totals.only_in_file.to_string(),
+            totals.only_in_pluggy.to_string(),
+            totals.pending_in_pluggy.to_string(),
+            totals.date_divergences.to_string(),
+            totals.amount_divergences.to_string(),
+            totals.sign_divergences.to_string(),
+        ]],
+    );
+    console.success(format!("Relatório gravado em {}", report.display()));
+
+    Ok(0)
+}
+
+async fn find_latest_pluggy_dump() -> laravel::Result<Option<PathBuf>> {
+    let dir = PathBuf::from(".superpowers/sdd/fase-3/pluggy-dump");
+    let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
+        return Ok(None);
+    };
+    let mut files = Vec::new();
+    while let Some(entry) = entries.next_entry().await? {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("json") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files.pop())
 }

@@ -413,7 +413,7 @@ pub(crate) async fn recompute_statement_total(statement_id: i64) -> laravel::Res
     let rows = db::query!(
         "SELECT COALESCE(SUM(amount), 0) AS total \
          FROM bank_movements \
-         WHERE statement_id = {statement_id} AND deleted_at IS NULL"
+         WHERE statement_id = {statement_id} AND deleted_at IS NULL AND status = 'posted'"
     )
     .select()
     .await?;
@@ -436,7 +436,7 @@ pub(crate) async fn account_balance_until(account_id: i64, as_of: Date) -> larav
     let rows = db::query!(
         "SELECT COALESCE(SUM(amount), 0) AS balance \
          FROM bank_movements \
-         WHERE account_id = {account_id} AND deleted_at IS NULL AND posted_on <= {as_of}"
+         WHERE account_id = {account_id} AND deleted_at IS NULL AND status = 'posted' AND posted_on <= {as_of}"
     )
     .select()
     .await?;
@@ -455,7 +455,7 @@ pub(crate) async fn card_balance_until_cycle(account_id: i64, cycle_month: &str)
         "SELECT COALESCE(SUM(m.amount), 0) AS balance \
          FROM bank_movements m \
          JOIN credit_card_statements s ON s.id = m.statement_id \
-         WHERE m.account_id = {account_id} AND m.deleted_at IS NULL \
+         WHERE m.account_id = {account_id} AND m.deleted_at IS NULL AND m.status = 'posted' \
            AND s.deleted_at IS NULL AND s.cycle_month <= {cycle_month}"
     )
     .select()
