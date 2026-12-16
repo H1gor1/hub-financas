@@ -35,6 +35,12 @@ struct Quotes {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct News {
+    symbol: Option<String>,
+    limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct Asset {
     symbol: String,
 }
@@ -71,6 +77,10 @@ impl Portfolio {
 
     async fn prices(&self, symbol: Option<String>, n: i64) -> Result<String, ErrorData> {
         self.query(include_str!("quotes.sql"), &[&symbol, &n]).await
+    }
+
+    async fn news(&self, symbol: Option<String>, n: i64) -> Result<String, ErrorData> {
+        self.query(include_str!("news.sql"), &[&symbol, &n]).await
     }
 
     async fn transactions(&self, filter: Transactions) -> Result<String, ErrorData> {
@@ -144,26 +154,17 @@ impl Portfolio {
                 offset: None,
             })
             .await?;
-        let news = if self
-            .db
-            .query_one("SELECT count(*) = 4 FROM information_schema.columns WHERE table_schema='public' AND table_name='news_items' AND column_name IN ('asset_id','published_at','url','title')", &[])
-            .await
-            .map_err(unavailable)?
-            .get(0)
-        {
-            self.query(
-                "SELECT coalesce(json_agg(n),'[]')::text FROM (
-                SELECT i.title,i.url,i.published_at FROM news_items i JOIN assets a ON a.id=i.asset_id
-                WHERE upper(a.symbol)=upper($1) ORDER BY i.published_at DESC LIMIT 5) n",
-                &[&symbol],
-            )
-            .await?
-        } else {
-            "null".into()
-        };
+        let news = self.news(Some(symbol), 5).await?;
         Ok(format!(
             r#"{{"prices":{prices},"transactions":{transactions},"news":{news}}}"#
         ))
+    }
+
+    /// Notícias e comunicados de RI coletados dos ativos em carteira, do mais recente ao mais antigo.
+    /// Resumos são trechos das próprias páginas (texto de terceiros), não análise nem recomendação.
+    #[tool(annotations(read_only_hint = true))]
+    async fn recent_news(&self, Parameters(filter): Parameters<News>) -> Result<String, ErrorData> {
+        self.news(filter.symbol, limit(filter.limit)).await
     }
 
     /// Última execução de cada job e cota mais recente por provedor.
