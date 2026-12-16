@@ -1506,3 +1506,73 @@ async fn funding_and_convert_copies_of_a_trading_fill_are_not_imported_twice(app
         .unwrap();
     assert_eq!(buys.len(), 2);
 }
+
+fn okx_session_with_funding(funding_bills: serde_json::Value) -> client::HttpFake {
+    client::fake()
+        .with(
+            "okx.test/api/v5/account/config*",
+            okx_ok(json!([{ "uid": "123456", "perm": "read_only", "acctLv": "2" }])),
+        )
+        .with("okx.test/api/v5/trade/fills-history*", okx_ok(json!([])))
+        .with("okx.test/api/v5/asset/deposit-history*", okx_ok(json!([])))
+        .with("okx.test/api/v5/asset/withdrawal-history*", okx_ok(json!([])))
+        .with("okx.test/api/v5/account/bills-archive*", okx_ok(json!([])))
+        .with("okx.test/api/v5/account/bills*", okx_ok(json!([])))
+        .with("okx.test/api/v5/asset/bills-history*", okx_ok(funding_bills))
+        .with("okx.test/api/v5/asset/convert/history*", okx_ok(json!([])))
+        .with("okx.test/api/v5/fiat/deposit-order-history*", okx_ok(json!([])))
+        .with("okx.test/api/v5/fiat/withdrawal-order-history*", okx_ok(json!([])))
+        .with(
+            "okx.test/api/v5/account/balance*",
+            okx_ok(json!([{ "details": [{ "ccy": "BTC", "eq": "0.0007" }] }])),
+        )
+        .with("okx.test/api/v5/asset/balances*", okx_ok(json!([])))
+        .with("okx.test/api/v5/finance/savings/balance*", okx_ok(json!([])))
+        .with(
+            "okx.test/api/v5/asset/asset-valuation*",
+            okx_ok(json!([{ "totalBal": "70", "ts": "1796223600000" }])),
+        )
+        .with("okx.test/api/v5/account/positions*", okx_ok(json!([])))
+        .prevent_stray_requests()
+}
+
+#[laravel::test(app = app_with_okx)]
+async fn history_that_arrives_after_the_automatic_adjustment_on_the_same_day_is_realigned(app: Application) {
+    let ptax = FixedPtaxProvider { rate: Some(dec!(5.5)) };
+
+    // 1ª sync: a API ainda não mostra a compra; o BTC entra pelo ajuste automático.
+    let first_http = okx_session_with_funding(json!([]));
+    let first = sync::run_with_ptax(&okx_config(&app), None, "higor", &ptax)
+        .await
+        .unwrap();
+    drop(first_http);
+    assert_eq!(first.aligned.len(), 1, "{:?}", first.aligned);
+
+    // 2ª sync: a mesma compra aparece na funding com data de hoje (gravada depois do ajuste).
+    let earlier_today = (laravel::now().timestamp().as_millisecond() - 1_000).to_string();
+    let _second_http = okx_session_with_funding(json!([
+        { "billId": "fb-1", "ccy": "BTC", "balChg": "0.0007", "type": "200", "ts": earlier_today },
+        { "billId": "fb-2", "ccy": "USDT", "balChg": "-35", "type": "200", "ts": earlier_today }
+    ]));
+    let second = sync::run_with_ptax(&okx_config(&app), None, "higor", &ptax)
+        .await
+        .unwrap();
+
+    let btc = Asset::query()
+        .filter(Asset::symbol.eq("BTC"))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(decimal(&latest_position(btc.id).await.quantity), dec!(0.0007));
+    assert!(
+        second
+            .reconciliation
+            .currencies
+            .iter()
+            .find(|item| item.currency == "BTC")
+            .is_some_and(|item| item.matches),
+        "{:?}",
+        second.reconciliation
+    );
+}

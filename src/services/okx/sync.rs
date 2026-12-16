@@ -1437,8 +1437,9 @@ fn candidate_from_fiat(account_id: i64, order: &FiatOrder, deposit: bool) -> Con
     }])
 }
 
-/// Ajustes que levam o razão ao saldo da OKX. A chave inclui o alvo: sync repetido com o mesmo
-/// saldo não duplica, e um ajuste apagado à mão não volta enquanto o saldo da OKX for o mesmo.
+/// Ajustes que levam o razão ao saldo da OKX. A chave inclui o alvo e o calculado: sync repetido
+/// com o mesmo saldo não duplica, um ajuste apagado à mão não volta enquanto nada mudar, e um
+/// histórico que chega depois do ajuste (gravado após ele no mesmo dia) ganha um ajuste novo.
 async fn alignment_candidates(
     account_id: i64,
     report: &ReconciliationReport,
@@ -1500,7 +1501,7 @@ async fn alignment_candidates(
                     Some(target),
                     Some(price.round_dp(8)),
                     Some((target * price).round_dp(8)),
-                    format!("{}:{target}", item.currency),
+                    format!("{}:{target}:{computed}", item.currency),
                     format!(
                         "Ajuste automático: posição alinhada à OKX ({breakdown}); calculado era {computed}. Custo estimado, sem histórico na API"
                     ),
