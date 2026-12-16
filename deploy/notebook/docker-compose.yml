@@ -1,0 +1,283 @@
+# Firecrawl self-hosted + SearXNG no notebook serverlocal, acessível só pelo
+# túnel WireGuard (10.77.0.2:3002). Passo a passo no README, seção
+# "Túnel WireGuard e Firecrawl no notebook".
+#
+# Layout esperado em ~/patrimonio-notebook/ (fora do Git):
+#   docker-compose.yml          cópia deste arquivo
+#   egress.sh                  regras e prontidão dos namespaces
+#   wait-for-egress.js          espera pelas regras antes de iniciar os serviços
+#   .env                        a partir de .env.example (senhas)
+#   searxng/settings.yml        a partir de searxng/settings.yml.example
+#   wireguard/wg0.conf          a partir de wireguard/wg0.conf.example
+#   wireguard/notebook.key      chave privada (chmod 600, nunca no Git)
+#
+# Nenhuma porta é publicada no host: o `api` usa o netns do container `wg`
+# (network_mode: service:wg) e só é alcançável pela interface wg0.
+# Imagens prontas (GHCR/Docker Hub) com tag e digest fixos; nada é compilado
+# aqui. As que só publicam `latest` vão fixadas pelo digest.
+# Teto de memória somado: 3.728 MiB (limite do plano: 3,8 GiB).
+
+name: patrimonio-notebook
+
+x-logging: &logging
+    driver: json-file
+    options:
+        max-size: '5m'
+        max-file: '2'
+
+x-netns-image: &netns-image procustodibus/wireguard:v1.0.20260223-i261128@sha256:b81259aa3a6e308c11f9285b6b4dadded0c7ab5082e489861f5b08625c37e3c7
+
+services:
+    wg:
+        image: *netns-image
+        entrypoint: ['/bin/sh', '/egress.sh', 'api']
+        cap_add:
+            - NET_ADMIN
+        volumes:
+            - ./wireguard:/etc/wireguard:ro
+            - ./egress.sh:/egress.sh:ro
+        networks:
+            firecrawl:
+                ipv4_address: 172.30.77.2
+        healthcheck:
+            # saudável = último handshake com a VM há menos de 3 minutos
+            test:
+                [
+                    'CMD-SHELL',
+                    'h=$$(wg show wg0 latest-handshakes | awk ''{print $$2}''); [ -n "$$h" ] && [ $$(( $$(date +%s) - h )) -lt 180 ]',
+                ]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 30s
+        mem_limit: 32m
+        memswap_limit: 32m
+        restart: unless-stopped
+        logging: *logging
+
+    api:
+        image: ghcr.io/firecrawl/firecrawl:2.11.967@sha256:5719120ef1f486313c604509d670a59897ce813232084520f6da96ed70c8c714
+        network_mode: service:wg
+        command: ['node', '/wait-for-egress.js', 'node', 'dist/src/harness.js', '--start-docker']
+        volumes:
+            - ./wait-for-egress.js:/wait-for-egress.js:ro
+        cap_drop:
+            - ALL
+        security_opt:
+            - no-new-privileges:true
+        environment:
+            HOST: '0.0.0.0'
+            PORT: '3002'
+            ENV: local
+            USE_DB_AUTHENTICATION: 'false'
+            REDIS_URL: redis://redis:6379
+            REDIS_RATE_LIMIT_URL: redis://redis:6379
+            PLAYWRIGHT_MICROSERVICE_URL: http://playwright-service:3000/scrape
+            POSTGRES_USER: postgres
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+            POSTGRES_DB: postgres
+            POSTGRES_HOST: nuq-postgres
+            POSTGRES_PORT: '5432'
+            NUQ_RABBITMQ_URL: amqp://firecrawl:${RABBITMQ_PASSWORD:?defina RABBITMQ_PASSWORD no .env}@rabbitmq:5672
+            # concorrência mínima: i5-2450M (2 núcleos) e 5,7 GiB de RAM
+            NUQ_WORKER_COUNT: '1'
+            NUM_WORKERS_PER_QUEUE: '1'
+            CRAWL_CONCURRENT_REQUESTS: '2'
+            MAX_CONCURRENT_JOBS: '2'
+            BROWSER_POOL_SIZE: '2'
+            SEARXNG_ENDPOINT: http://searxng:8080
+            LOGGING_LEVEL: WARN
+            HARNESS_STARTUP_TIMEOUT_MS: '180000'
+        depends_on:
+            wg:
+                condition: service_started
+                # se o wg for recriado, o api precisa voltar junto (netns novo)
+                restart: true
+            redis:
+                condition: service_healthy
+            rabbitmq:
+                condition: service_healthy
+            nuq-postgres:
+                condition: service_healthy
+            playwright-service:
+                condition: service_started
+            searxng:
+                condition: service_started
+        healthcheck:
+            # além da API, confere se wg0 existe no netns: se o `wg` foi reiniciado
+            # fora do compose, o `api` fica "unhealthy" (ver README para recuperar)
+            test:
+                [
+                    'CMD',
+                    'node',
+                    '-e',
+                    "if(!require('fs').readFileSync('/proc/net/dev','utf8').includes('wg0:'))process.exit(1);fetch('http://127.0.0.1:3002/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+                ]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 180s
+        ulimits:
+            nofile:
+                soft: 65535
+                hard: 65535
+        mem_limit: 1280m
+        memswap_limit: 1280m
+        restart: unless-stopped
+        logging: *logging
+
+    playwright-netns:
+        image: *netns-image
+        entrypoint: ['/bin/sh', '/egress.sh', 'playwright']
+        volumes:
+            - ./egress.sh:/egress.sh:ro
+        cap_drop:
+            - ALL
+        cap_add:
+            - NET_ADMIN
+        security_opt:
+            - no-new-privileges:true
+        # O proxy local do Chromium pede uma porta efêmera (port: 0).
+        sysctls:
+            net.ipv4.ip_local_port_range: '49152 65535'
+        networks:
+            firecrawl:
+                ipv4_address: 172.30.77.3
+                aliases:
+                    - playwright-service
+        mem_limit: 16m
+        memswap_limit: 16m
+        restart: unless-stopped
+        logging: *logging
+
+    playwright-service:
+        image: ghcr.io/firecrawl/playwright-service@sha256:937fd57c1f093a2117d40ce0493bee4c9743ecc37f79564653b67425750903d6
+        network_mode: service:playwright-netns
+        command: ['node', '/wait-for-egress.js', 'pnpm', 'start']
+        volumes:
+            - ./wait-for-egress.js:/wait-for-egress.js:ro
+        depends_on:
+            playwright-netns:
+                condition: service_started
+                restart: true
+        environment:
+            PORT: '3000'
+            MAX_CONCURRENT_PAGES: '2'
+            BLOCK_MEDIA: 'true'
+        security_opt:
+            - no-new-privileges:true
+        cap_drop:
+            - ALL
+        shm_size: 512m
+        tmpfs:
+            - /tmp/.cache:noexec,nosuid,size=256m
+        healthcheck:
+            test:
+                [
+                    'CMD',
+                    'node',
+                    '-e',
+                    "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+                ]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 60s
+        mem_limit: 1280m
+        memswap_limit: 1280m
+        restart: unless-stopped
+        logging: *logging
+
+    nuq-postgres:
+        image: ghcr.io/firecrawl/nuq-postgres@sha256:c2e33ff3b8d462800132cb4d9d00ea0069fb046784a85b471293931386b35fc5
+        environment:
+            POSTGRES_USER: postgres
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+            POSTGRES_DB: postgres
+        volumes:
+            - nuq-postgres:/var/lib/postgresql/data
+        networks:
+            firecrawl:
+                ipv4_address: 172.30.77.4
+        healthcheck:
+            test: ['CMD-SHELL', 'pg_isready -U postgres -d postgres']
+            interval: 10s
+            timeout: 5s
+            retries: 5
+            start_period: 20s
+        mem_limit: 384m
+        memswap_limit: 384m
+        restart: unless-stopped
+        logging: *logging
+
+    rabbitmq:
+        # sem o plugin -management, que só serve à UI e gasta RAM
+        image: rabbitmq:3.13.7-alpine@sha256:d7af1c87c5f1eda13fcfca06db452bf3aeab6619fc3358b68535c0c02c4e52bc
+        environment:
+            RABBITMQ_DEFAULT_USER: firecrawl
+            RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?defina RABBITMQ_PASSWORD no .env}
+        networks:
+            firecrawl:
+                ipv4_address: 172.30.77.5
+        healthcheck:
+            test: ['CMD', 'rabbitmq-diagnostics', '-q', 'check_running']
+            interval: 30s
+            timeout: 15s
+            retries: 3
+            start_period: 30s
+        mem_limit: 320m
+        memswap_limit: 320m
+        restart: unless-stopped
+        logging: *logging
+
+    redis:
+        # noeviction: a fila (BullMQ) do Firecrawl não pode perder chaves
+        image: redis:8.6.10-alpine@sha256:5624857f9a20b7d187dcf8d14b2aa7a5e4bf853ffb8658ceb83b6dfa74d6ab22
+        command: redis-server --bind 0.0.0.0 --protected-mode no --maxmemory 128mb --maxmemory-policy noeviction --save ""
+        networks:
+            firecrawl:
+                ipv4_address: 172.30.77.6
+        healthcheck:
+            test: ['CMD', 'redis-cli', 'ping']
+            interval: 10s
+            timeout: 5s
+            retries: 5
+        mem_limit: 160m
+        memswap_limit: 160m
+        restart: unless-stopped
+        logging: *logging
+
+    searxng:
+        image: ghcr.io/searxng/searxng:2026.12.16-8394d4f5b@sha256:dd79ab04f65f3a68b5fcf5530b6fb51958b2e1e965c9e771318571e600fcd5f2
+        environment:
+            SEARXNG_SECRET: ${SEARXNG_SECRET:?defina SEARXNG_SECRET no .env}
+            SEARXNG_BASE_URL: http://searxng:8080/
+            # settings.yml entra read-only; não deixar o entrypoint tentar chown
+            FORCE_OWNERSHIP: 'false'
+            GRANIAN_BLOCKING_THREADS: '2'
+        volumes:
+            - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+        networks:
+            firecrawl:
+                ipv4_address: 172.30.77.7
+        healthcheck:
+            test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/healthz']
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 20s
+        mem_limit: 256m
+        memswap_limit: 256m
+        restart: unless-stopped
+        logging: *logging
+
+networks:
+    firecrawl:
+        driver: bridge
+        enable_ipv6: false
+        ipam:
+            config:
+                - subnet: 172.30.77.0/24
+
+volumes:
+    nuq-postgres:

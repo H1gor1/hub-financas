@@ -1,0 +1,20 @@
+# /etc/wireguard/wg0.conf na VM Oracle (Oracle Linux 9, kernel UEK).
+# Copie para /etc/wireguard/wg0.conf (dono root, chmod 600) e troque o
+# <CHAVE_PUBLICA_DO_NOTEBOOK>. Sem chave privada aqui: ela fica em
+# /etc/wireguard/vm.key (chmod 600) e entra pelo PostUp, assim este arquivo
+# nunca carrega segredo.
+#
+# Gerar as chaves da VM (sem imprimir a privada):
+#   sudo sh -c 'umask 077; wg genkey > /etc/wireguard/vm.key; wg pubkey < /etc/wireguard/vm.key > /etc/wireguard/vm.pub'
+
+[Interface]
+Address = 10.77.0.1/24
+ListenPort = 51820
+PostUp = wg set %i private-key /etc/wireguard/vm.key
+
+[Peer]
+# notebook serverlocal (Firecrawl + SearXNG dentro do Docker)
+PublicKey = <CHAVE_PUBLICA_DO_NOTEBOOK>
+AllowedIPs = 10.77.0.2/32
+# Sem Endpoint: o notebook está atrás de NAT com IP dinâmico e é ele quem
+# disca para a VM (PersistentKeepalive do lado dele mantém o NAT aberto).

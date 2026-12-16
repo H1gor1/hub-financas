@@ -1,0 +1,23 @@
+# ~/patrimonio-notebook/searxng/settings.yml (montado read-only no container).
+# Só sobrescreve o necessário; o resto vem dos padrões do SearXNG.
+# A secret_key não fica aqui: vem de SEARXNG_SECRET no .env.
+
+use_default_settings: true
+
+general:
+  instance_name: "patrimonio-searxng"
+
+server:
+  # uso interno (só o Firecrawl consulta, pela rede do Docker): sem limiter,
+  # que exigiria Valkey/Redis e bloquearia as chamadas automáticas
+  limiter: false
+  public_instance: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  default_lang: "pt-BR"
+  # JSON vem desligado por padrão; o Firecrawl precisa dele em /search?format=json
+  formats:
+    - html
+    - json

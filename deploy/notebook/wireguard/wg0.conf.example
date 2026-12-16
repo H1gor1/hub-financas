@@ -1,0 +1,22 @@
+# ~/patrimonio-notebook/wireguard/wg0.conf no notebook serverlocal.
+# Lido pelo container `wg` do docker-compose.yml (montado read-only em
+# /etc/wireguard). Troque <CHAVE_PUBLICA_DA_VM> e <IP_PUBLICO_DA_VM>.
+# A chave privada fica em ~/patrimonio-notebook/wireguard/notebook.key
+# (chmod 600) e entra pelo PostUp; este arquivo não tem segredo.
+
+[Interface]
+Address = 10.77.0.2/24
+PostUp = wg set %i private-key /etc/wireguard/notebook.key
+# Firecrawl não tem autenticação própria: a porta 3002 só aceita a VM pelo
+# túnel (e o loopback, usado pelo healthcheck). Qualquer outra origem, como
+# outro container da rede Docker, é descartada.
+PostUp = iptables -A INPUT -i lo -j ACCEPT
+PostUp = iptables -A INPUT -i %i -s 10.77.0.1 -p tcp --dport 3002 -j ACCEPT
+PostUp = iptables -A INPUT -p tcp --dport 3002 -j DROP
+
+[Peer]
+# VM Oracle (produção do Patrimônio)
+PublicKey = <CHAVE_PUBLICA_DA_VM>
+Endpoint = <IP_PUBLICO_DA_VM>:51820
+AllowedIPs = 10.77.0.1/32
+PersistentKeepalive = 25
