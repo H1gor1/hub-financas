@@ -4,7 +4,6 @@ import { computed, ref } from 'vue';
 
 import AssetAvatar from '@/components/AssetAvatar.vue';
 import AssetForm from '@/components/assets/AssetForm.vue';
-import MoreMenu from '@/components/MoreMenu.vue';
 import PanelDialog from '@/components/PanelDialog.vue';
 import PrivacyToggle from '@/components/PrivacyToggle.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
@@ -93,7 +92,6 @@ function classAndCurrency(asset: Asset): string {
                         </svg>
                         Novo ativo
                     </button>
-                    <MoreMenu />
                 </div>
             </div>
         </template>

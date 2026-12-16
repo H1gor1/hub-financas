@@ -107,6 +107,8 @@
     --color-hero-control: var(--hero-control);
     --color-hero-nav: var(--hero-nav);
     --color-brand: var(--brand);
+    --color-avatar: var(--avatar);
+    --color-avatar-text: var(--avatar-text);
     --color-canvas: var(--canvas);
     --color-ink: var(--ink);
     --color-secondary: var(--secondary);
@@ -264,7 +266,6 @@ select {
     color: var(--hero-muted);
 }
 .primary-action,
-.more,
 .close {
     display: inline-flex;
     align-items: center;
@@ -283,12 +284,6 @@ select {
     color: black;
     font-weight: 565;
 }
-.more {
-    width: 49px;
-    background: var(--hero-control);
-    color: white;
-    flex-shrink: 0;
-}
 .close {
     width: 35px;
     height: 35px;
@@ -297,13 +292,11 @@ select {
     flex-shrink: 0;
 }
 .primary-action:hover,
-.more:hover,
 .close:hover,
 .periods button:hover {
     opacity: 0.78;
 }
 .primary-action:active:not(:disabled),
-.more:active:not(:disabled),
 .close:active:not(:disabled),
 .periods button:active:not(:disabled) {
     transform: scale(0.96);
@@ -523,7 +516,6 @@ select {
     .btn,
     .row,
     .primary-action,
-    .more,
     .close,
     .panel,
     .panel::backdrop,
@@ -536,7 +528,6 @@ select {
     button.row:active,
     a.row:active,
     .primary-action:active:not(:disabled),
-    .more:active:not(:disabled),
     .close:active:not(:disabled),
     .periods button:active:not(:disabled) {
         transform: none !important;
@@ -721,7 +712,6 @@ button,
 .btn,
 .primary-action,
 .row,
-.more,
 .close,
 nav a {
     transition:
@@ -810,5 +800,202 @@ button,
 @keyframes highlight {
     to {
         opacity: 0;
+    }
+}
+
+/* Menu lateral (docs/design.md §3): preto como o topo, nos dois temas. */
+.app-shell {
+    --sidebar-w: 248px;
+}
+.app-shell.sidebar-collapsed {
+    --sidebar-w: 76px;
+}
+@media (min-width: 1024px) {
+    .app-shell > div:has(> main) {
+        padding-left: var(--sidebar-w);
+        transition: padding-left var(--dur-base) var(--ease-out);
+    }
+}
+.sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    width: var(--sidebar-w);
+    background: var(--hero);
+    color: var(--hero-text);
+    border-right: 1px solid var(--hero-divider);
+    overflow: hidden;
+    transition: width var(--dur-base) var(--ease-out);
+}
+@media (max-width: 1023px) {
+    .sidebar {
+        display: none;
+    }
+}
+.side-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    padding: 8px 12px 16px;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+}
+.side-title {
+    padding: 0 12px 6px;
+    font-size: 12px;
+    font-weight: 560;
+    letter-spacing: 0.02em;
+    color: var(--hero-cents);
+    white-space: nowrap;
+}
+.side-nav ul {
+    display: grid;
+    gap: 2px;
+}
+.side-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: 14px;
+    color: var(--hero-nav);
+    font-size: 15px;
+    font-weight: 510;
+    white-space: nowrap;
+    transition:
+        background-color var(--dur-fast),
+        color var(--dur-fast),
+        transform var(--dur-base) var(--ease-spring);
+}
+.sidebar > .side-link {
+    width: auto;
+}
+.side-link:hover {
+    background: var(--hero-control);
+    color: var(--hero-text);
+}
+.side-link[aria-current='page'] {
+    background: var(--hero-control);
+    color: var(--hero-text);
+    box-shadow: inset 0 0 0 1px #ffffff0f;
+}
+.side-link[aria-current='page'] svg {
+    color: var(--chart-point);
+}
+.side-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: opacity var(--dur-fast);
+}
+.sidebar-collapsed .sidebar .side-label {
+    display: none;
+}
+.sidebar-collapsed .sidebar .side-link {
+    justify-content: center;
+    padding: 0;
+}
+.sidebar-collapsed .side-title {
+    visibility: hidden;
+    height: 0;
+    padding: 0;
+}
+.sidebar-collapsed .side-nav {
+    gap: 12px;
+}
+.drawer {
+    position: fixed;
+    inset: 0 auto 0 0;
+    margin: 0;
+    padding: 0 0 env(safe-area-inset-bottom);
+    width: min(300px, 86vw);
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    background: var(--hero);
+    color: var(--hero-text);
+    border-radius: 0 24px 24px 0;
+    overscroll-behavior: contain;
+    transition:
+        transform var(--dur-base) var(--ease-out),
+        overlay var(--dur-base) allow-discrete,
+        display var(--dur-base) allow-discrete;
+}
+.drawer[open] {
+    display: flex;
+    flex-direction: column;
+}
+.drawer:not([open]) {
+    transform: translateX(-100%);
+}
+@starting-style {
+    .drawer[open] {
+        transform: translateX(-100%);
+    }
+    .drawer[open]::backdrop {
+        opacity: 0;
+    }
+}
+.drawer::backdrop {
+    background: var(--backdrop);
+    transition:
+        opacity var(--dur-fast),
+        overlay var(--dur-base) allow-discrete,
+        display var(--dur-base) allow-discrete;
+}
+.drawer:not([open])::backdrop {
+    opacity: 0;
+}
+.profile-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    z-index: 40;
+    width: min(300px, calc(100vw - 24px));
+    border-radius: 20px;
+    background: var(--dialog);
+    color: var(--ink);
+    box-shadow:
+        0 0 0 1px var(--divider),
+        0 18px 40px -12px #0000004d;
+    transform-origin: top right;
+}
+.profile-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 0 10px;
+    border-radius: 12px;
+    font-size: 14px;
+    font-weight: 510;
+    transition: background-color var(--dur-fast);
+}
+.profile-item:hover,
+.profile-item:focus-visible {
+    background: var(--row-hover);
+}
+.profile-item:active {
+    background: var(--control);
+}
+.pop-enter-active,
+.pop-leave-active {
+    transition:
+        opacity var(--dur-fast),
+        transform var(--dur-base) var(--ease-out);
+}
+.pop-enter-from,
+.pop-leave-to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+}
+@media (prefers-reduced-motion: reduce) {
+    .sidebar,
+    .drawer,
+    .side-link,
+    .app-shell > div:has(> main) {
+        transition: none !important;
     }
 }

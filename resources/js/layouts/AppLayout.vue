@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// Moldura de todas as páginas (docs/design.md §3–§5): topo preto de borda a borda nos dois temas,
-// conteúdo em `min(87%, 1220px)` sobre o fundo do tema.
+// Moldura de todas as páginas (docs/design.md §3–§5): menu lateral preto (gaveta no celular),
+// topo preto nos dois temas e conteúdo em `min(87%, 1220px)` sobre o fundo do tema.
 import { Link, router, usePage } from '@inertiajs/vue3';
 import { nextTick, computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
@@ -8,25 +8,26 @@ import { reducedMotion, shake, staggerDelay } from '@/lib/motion';
 import { useRecordFeedback } from '@/lib/record-feedback';
 import PageSkeleton from '@/components/PageSkeleton.vue';
 import BrandMark from '@/components/BrandMark.vue';
-import MoreMenu from '@/components/MoreMenu.vue';
 import PrivacyToggle from '@/components/PrivacyToggle.vue';
+import ProfileMenu from '@/components/ProfileMenu.vue';
+import SideNav from '@/components/SideNav.vue';
 import ToastHost from '@/components/ToastHost.vue';
+import { activeHref, type Profile } from '@/lib/navigation';
+import { sidebarCollapsed, toggleSidebar } from '@/lib/sidebar';
 import { theme, toggleTheme } from '@/lib/theme';
 
 defineProps<{ title: string }>();
 
-const links = [
-    { href: '/', label: 'Visão geral' },
-    { href: '/portfolio', label: 'Investimentos' },
-    { href: '/transactions', label: 'Transações' },
-    { href: '/statements', label: 'Extratos' },
-    { href: '/meal-cards', label: 'Cartão alimentação', short: 'Cartão' },
-];
-
-const page = usePage();
-const isActive = (href: string) =>
-    page.url === href || page.url.startsWith(`${href}/`) || page.url.startsWith(`${href}?`);
+const page = usePage<{ user: Profile | null; auth_portal: string | null }>();
 const dark = computed(() => theme.value === 'dark');
+
+const drawer = ref<HTMLDialogElement>();
+function openDrawer() {
+    drawer.value?.showModal();
+}
+function closeDrawer() {
+    drawer.value?.close();
+}
 
 useRecordFeedback();
 // No Safari, tocar no botão pode deixar o foco no campo anterior.
@@ -42,6 +43,7 @@ const pending = ref('');
 const skeleton = ref(false);
 let timer: ReturnType<typeof setTimeout>;
 const navigating = ref(false);
+const active = computed(() => activeHref(pending.value || page.url));
 let stopError: (() => void) | undefined;
 let stopStart: (() => void) | undefined;
 let stopFinish: (() => void) | undefined;
@@ -93,6 +95,7 @@ onMounted(() => {
     });
 });
 onBeforeUnmount(() => {
+    closeDrawer();
     clearTimeout(timer);
     stopError?.();
     stopStart?.();
@@ -101,115 +104,179 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <div class="flex min-h-screen flex-col" @click.capture="focusTrigger" @invalid.capture="shake($event.target)">
-        <header class="bg-hero text-hero-text">
-            <div
-                class="container-page grid grid-cols-[1fr_auto] items-center gap-y-3 border-b border-hero-divider py-4 min-[801px]:h-[88px] min-[801px]:grid-cols-[1fr_auto_1fr] min-[801px]:py-0"
-            >
+    <div class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
+        <aside class="sidebar" aria-label="Menu">
+            <div class="flex h-[72px] shrink-0 items-center gap-2 px-5">
                 <Link
                     prefetch
                     :cache-for="3000"
                     href="/"
-                    class="col-start-1 row-start-1 flex w-fit items-center gap-2"
+                    class="flex min-w-0 items-center gap-2"
                     aria-label="Patrimônio — início"
                 >
-                    <BrandMark class="h-[33px] w-[34px] max-[800px]:h-[25px] max-[800px]:w-[26px]" />
-                    <span class="text-[29px] font-[680] tracking-[-1.5px] max-[800px]:text-[25px]">Patrimônio</span>
+                    <BrandMark class="h-[27px] w-[28px] shrink-0" />
+                    <span class="side-label text-[23px] font-[680] tracking-[-1.2px]">Patrimônio</span>
                 </Link>
-
-                <nav
-                    aria-label="Navegação principal"
-                    class="snap-strip col-span-2 col-start-1 row-start-2 flex gap-1 max-[800px]:justify-between max-[800px]:gap-0 min-[801px]:col-span-1 min-[801px]:col-start-2 min-[801px]:row-start-1"
+            </div>
+            <SideNav :active="active" :collapsed="sidebarCollapsed" class="flex-1 overflow-y-auto" />
+            <button
+                type="button"
+                class="side-link mx-3 mb-4"
+                :aria-pressed="sidebarCollapsed"
+                :aria-label="sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'"
+                :title="sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'"
+                @click="toggleSidebar"
+            >
+                <svg
+                    viewBox="0 0 24 24"
+                    class="size-[21px] shrink-0 transition-transform duration-[230ms]"
+                    :class="{ 'rotate-180': sidebarCollapsed }"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
                 >
-                    <Link
-                        prefetch
-                        :cache-for="3000"
-                        v-for="link in links"
-                        :key="link.href"
-                        :href="link.href"
-                        :aria-label="link.label"
-                        :aria-current="isActive(link.href) ? 'page' : undefined"
-                        class="flex h-[44px] shrink-0 items-center rounded-[99px] px-[19px] text-[15px] font-[510] transition-[opacity,transform,background-color] duration-[160ms] hover:opacity-80 active:scale-[0.97] max-[1000px]:px-3 max-[1000px]:text-[14px] max-[440px]:px-[6px] max-[440px]:text-[13px] max-[360px]:px-[3px] max-[360px]:text-[12px]"
-                        :class="
-                            (pending ? pending === link.href : isActive(link.href))
-                                ? 'bg-hero-control text-hero-text'
-                                : 'text-hero-nav'
-                        "
-                    >
-                        <template v-if="link.short"
-                            ><span class="max-[1000px]:hidden">{{ link.label }}</span
-                            ><span class="min-[1001px]:hidden">{{ link.short }}</span></template
-                        >
-                        <template v-else>{{ link.label }}</template>
-                    </Link>
-                </nav>
+                    <path d="M4.5 4.5v15M15 7.5 10.5 12l4.5 4.5" />
+                </svg>
+                <span class="side-label">Recolher menu</span>
+            </button>
+        </aside>
 
-                <div class="col-start-2 row-start-1 flex items-center justify-end gap-[14px] min-[801px]:col-start-3">
-                    <PrivacyToggle v-if="!$slots.summary" class="bg-hero-control" />
+        <dialog ref="drawer" class="drawer" aria-label="Menu" @click.self="closeDrawer">
+            <div class="flex h-16 shrink-0 items-center justify-between gap-2 pr-3 pl-5">
+                <span class="flex items-center gap-2">
+                    <BrandMark class="h-[25px] w-[26px]" />
+                    <span class="text-[23px] font-[680] tracking-[-1.2px]">Patrimônio</span>
+                </span>
+                <button
+                    type="button"
+                    class="grid size-11 place-items-center rounded-full bg-hero-control"
+                    aria-label="Fechar menu"
+                    @click="closeDrawer"
+                >
+                    <svg
+                        width="18"
+                        height="18"
+                        viewBox="0 0 20 20"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        aria-hidden="true"
+                    >
+                        <path d="m4 4 12 12M16 4 4 16" />
+                    </svg>
+                </button>
+            </div>
+            <SideNav :active="active" class="flex-1 overflow-y-auto" @navigate="closeDrawer" />
+        </dialog>
+
+        <div
+            class="flex min-h-screen min-w-0 flex-col"
+            @click.capture="focusTrigger"
+            @invalid.capture="shake($event.target)"
+        >
+            <header class="bg-hero text-hero-text">
+                <div
+                    class="container-page flex h-[72px] items-center gap-3 border-b border-hero-divider max-[1023px]:h-16"
+                >
                     <button
                         type="button"
-                        class="grid size-11 place-items-center rounded-full bg-hero-control text-hero-text transition-[opacity,transform] duration-[160ms] hover:opacity-80 active:scale-[0.95]"
-                        aria-label="Modo escuro"
-                        :aria-pressed="dark"
-                        title="Modo escuro"
-                        @click="toggleTheme"
+                        class="-ml-2 grid size-11 place-items-center rounded-full transition-[opacity,transform] duration-[160ms] hover:bg-hero-control active:scale-[0.95] min-[1024px]:hidden"
+                        aria-label="Abrir menu"
+                        aria-haspopup="dialog"
+                        @click="openDrawer"
                     >
-                        <!-- Lua no claro, sol no escuro (§1). -->
                         <svg
-                            v-if="dark"
                             viewBox="0 0 24 24"
-                            class="size-[22px]"
+                            class="size-6"
                             fill="none"
                             stroke="currentColor"
                             stroke-width="1.8"
                             stroke-linecap="round"
                             aria-hidden="true"
                         >
-                            <circle cx="12" cy="12" r="4" />
-                            <path
-                                d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
-                            />
-                        </svg>
-                        <svg
-                            v-else
-                            viewBox="0 0 24 24"
-                            class="size-[22px]"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.8"
-                            stroke-linejoin="round"
-                            aria-hidden="true"
-                        >
-                            <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />
+                            <path d="M4 7h16M4 12h16M4 17h10" />
                         </svg>
                     </button>
+                    <Link
+                        prefetch
+                        :cache-for="3000"
+                        href="/"
+                        class="flex w-fit items-center gap-2 min-[1024px]:hidden"
+                        aria-label="Patrimônio — início"
+                    >
+                        <BrandMark class="h-[25px] w-[26px]" />
+                        <span class="text-[23px] font-[680] tracking-[-1.2px] max-[360px]:sr-only">Patrimônio</span>
+                    </Link>
+
+                    <div class="ml-auto flex items-center gap-2.5">
+                        <button
+                            type="button"
+                            class="grid size-11 place-items-center rounded-full bg-hero-control text-hero-text transition-[opacity,transform] duration-[160ms] hover:opacity-80 active:scale-[0.95]"
+                            :aria-label="dark ? 'Usar tema claro' : 'Usar tema escuro'"
+                            :aria-pressed="dark"
+                            :title="dark ? 'Usar tema claro' : 'Usar tema escuro'"
+                            @click="toggleTheme"
+                        >
+                            <!-- Lua no claro, sol no escuro (§1). -->
+                            <svg
+                                v-if="dark"
+                                viewBox="0 0 24 24"
+                                class="size-[22px]"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.8"
+                                stroke-linecap="round"
+                                aria-hidden="true"
+                            >
+                                <circle cx="12" cy="12" r="4" />
+                                <path
+                                    d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
+                                />
+                            </svg>
+                            <svg
+                                v-else
+                                viewBox="0 0 24 24"
+                                class="size-[22px]"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.8"
+                                stroke-linejoin="round"
+                                aria-hidden="true"
+                            >
+                                <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />
+                            </svg>
+                        </button>
+                        <ProfileMenu :user="page.props.user ?? null" :portal="page.props.auth_portal ?? null" />
+                    </div>
                 </div>
-            </div>
 
-            <div v-if="$slots.summary" class="container-page">
-                <h1 class="sr-only">{{ title }}</h1>
-                <slot name="summary" />
-            </div>
-            <div v-else class="container-page flex items-center justify-between gap-4 py-9">
-                <h1 class="text-[clamp(30px,4vw,48px)] leading-[1.1] font-[520] tracking-[-0.04em]">{{ title }}</h1>
-                <MoreMenu />
-            </div>
-        </header>
+                <div v-if="$slots.summary" class="container-page">
+                    <h1 class="sr-only">{{ title }}</h1>
+                    <slot name="summary" />
+                </div>
+                <div v-else class="container-page flex items-center justify-between gap-4 py-9">
+                    <h1 class="text-[clamp(30px,4vw,48px)] leading-[1.1] font-[520] tracking-[-0.04em]">{{ title }}</h1>
+                    <PrivacyToggle class="bg-hero-control" />
+                </div>
+            </header>
 
-        <main
-            ref="main"
-            class="container-page relative flex-1 py-12 transition-opacity duration-150 max-[800px]:py-8"
-            @pointerdown="skeleton = false"
-            @focusin="skeleton = false"
-            :aria-busy="navigating || undefined"
-        >
-            <slot />
-            <PageSkeleton v-if="skeleton" :chart="pending === '/'" />
-        </main>
+            <main
+                ref="main"
+                class="container-page relative flex-1 py-12 transition-opacity duration-150 max-[800px]:py-8"
+                @pointerdown="skeleton = false"
+                @focusin="skeleton = false"
+                :aria-busy="navigating || undefined"
+            >
+                <slot />
+                <PageSkeleton v-if="skeleton" :chart="pending === '/'" />
+            </main>
 
-        <footer class="container-page pb-8 text-[14px] text-footer">
-            Patrimônio · uso pessoal. Nada aqui é recomendação de investimento.
-        </footer>
+            <footer class="container-page pb-8 text-[14px] text-footer">
+                Patrimônio · uso pessoal. Nada aqui é recomendação de investimento.
+            </footer>
+        </div>
 
         <ToastHost />
     </div>
