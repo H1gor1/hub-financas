@@ -5,7 +5,7 @@ import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
 import LoadingSpinner from '@/components/LoadingSpinner.vue';
-import { diffFields, type Account, type Institution } from '@/lib/catalog';
+import { defaultAccountKind, diffFields, type Account, type Institution } from '@/lib/catalog';
 import { accountKinds } from '@/lib/labels';
 import { formatAlphaCodeMask } from '@/lib/masks';
 import { notify } from '@/lib/toast';
@@ -18,10 +18,14 @@ const props = defineProps<{
 
 const emit = defineEmits<{ saved: []; cancel: [] }>();
 
+const initialInstitutionId =
+    props.account?.institution_id ?? props.defaultInstitutionId ?? props.institutions[0]?.id ?? 0;
+
 const form = useForm({
-    institution_id: props.account?.institution_id ?? props.defaultInstitutionId ?? props.institutions[0]?.id ?? 0,
+    institution_id: initialInstitutionId,
     name: props.account?.name ?? '',
-    kind: props.account?.kind ?? 'checking',
+    kind:
+        props.account?.kind ?? defaultAccountKind(props.institutions.find((i) => i.id === initialInstitutionId)?.kind),
     currency: props.account?.currency ?? 'BRL',
     notes: props.account?.notes ?? '',
 });

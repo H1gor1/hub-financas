@@ -89,6 +89,37 @@ export function sumDecimals(values: string[]): string {
     return `${negative ? '-' : ''}${frac ? `${whole}.${frac}` : whole}`;
 }
 
+/** Um ativo dentro de uma conta (ex.: BTC na OKX Pay), avaliado pela última cotação. */
+export interface AccountHolding {
+    account_id: number;
+    asset_id: number;
+    symbol: string;
+    name: string;
+    class: string;
+    logo_url: string | null;
+    quantity: string;
+    market_value: string | null;
+}
+
+/**
+ * Saldo exibido por conta: o dinheiro mais o valor de mercado das moedas/ativos dela.
+ * Carteira só com cripto (ex.: OKX Pay) passa a ter saldo em vez de "Sem saldo".
+ */
+export function withHoldings(balances: Record<string, string>, holdings: AccountHolding[]): Record<string, string> {
+    const merged: Record<string, string> = { ...balances };
+    for (const holding of holdings) {
+        if (holding.market_value === null) continue;
+        const key = String(holding.account_id);
+        merged[key] = sumDecimals([merged[key] ?? '0', holding.market_value]);
+    }
+    return merged;
+}
+
+/** Conta onde o saldo de moedas é informado à mão (carteira cripto sem integração). */
+export function defaultAccountKind(institutionKind: string | undefined): string {
+    return institutionKind === 'exchange' || institutionKind === 'wallet' ? 'crypto' : 'checking';
+}
+
 export function groupAccountsByInstitution(
     institutions: Institution[],
     accounts: Account[],

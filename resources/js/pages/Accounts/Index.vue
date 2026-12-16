@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import RollingValue from '@/components/RollingValue.vue';
+import { Link } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
+
+import AssetAvatar from '@/components/AssetAvatar.vue';
+import RollingValue from '@/components/RollingValue.vue';
 
 import AccountForm from '@/components/accounts/AccountForm.vue';
 import BalanceForm from '@/components/accounts/BalanceForm.vue';
+import HoldingForm from '@/components/accounts/HoldingForm.vue';
 import InstitutionForm from '@/components/accounts/InstitutionForm.vue';
 import HeroSummary from '@/components/HeroSummary.vue';
 import Initials from '@/components/Initials.vue';
@@ -12,23 +16,43 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import {
     groupAccountsByInstitution,
     summarizeAccounts,
+    withHoldings,
     type Account,
+    type AccountHolding,
     type AccountWithBalance,
+    type Asset,
     type Institution,
 } from '@/lib/catalog';
-import { formatMoney } from '@/lib/format';
+import { formatMoney, formatQuantity } from '@/lib/format';
 import { accountKinds, balanceOperations, institutionKinds, type BalanceOperation } from '@/lib/labels';
-import { moneyForCurrency, valuesHidden } from '@/lib/privacy';
+import { MASKED_QUANTITY, money, moneyForCurrency, valuesHidden } from '@/lib/privacy';
 
 const props = defineProps<{
     institutions: Institution[];
     accounts: Account[];
-    /** Saldo em dinheiro por conta (soma dos lançamentos sem ativo). */
+    /** Dinheiro por conta, pela mesma regra da Visão geral (extrato quando houver). */
     balances: Record<string, string>;
+    /** Contas cujo saldo vem do extrato (Pluggy ou arquivo). */
+    statement_accounts: number[];
+    /** Moedas e ativos de cada conta (ex.: BTC na OKX Pay). */
+    holdings: AccountHolding[];
+    /** Cripto já cadastradas, para "Informar saldo atual". */
+    crypto_assets: Asset[];
 }>();
 
-const grouped = computed(() => groupAccountsByInstitution(props.institutions, props.accounts, props.balances));
-const summary = computed(() => summarizeAccounts(props.accounts, props.balances));
+const shownBalances = computed(() => withHoldings(props.balances, props.holdings));
+const grouped = computed(() => groupAccountsByInstitution(props.institutions, props.accounts, shownBalances.value));
+const summary = computed(() => summarizeAccounts(props.accounts, shownBalances.value));
+const fromStatement = computed(() => new Set(props.statement_accounts));
+
+function holdingsOf(accountId: number): AccountHolding[] {
+    return props.holdings.filter((holding) => holding.account_id === accountId);
+}
+
+function holdingsLine(account: AccountWithBalance): string | null {
+    const symbols = holdingsOf(account.id).map((holding) => holding.symbol);
+    return symbols.length ? symbols.join(' · ') : null;
+}
 
 const institutionById = computed(() => new Map(props.institutions.map((item) => [item.id, item])));
 
@@ -50,6 +74,7 @@ type DialogState =
     | { kind: 'create-account'; defaultInstitutionId: number | null }
     | { kind: 'edit-account'; account: AccountWithBalance }
     | { kind: 'balance'; account: AccountWithBalance; operation: BalanceOperation }
+    | { kind: 'holding'; account: AccountWithBalance; symbol: string | null }
     | null;
 
 const dialog = ref<DialogState>(null);
@@ -67,6 +92,8 @@ const dialogTitle = computed(() => {
             return dialog.value.account.name;
         case 'balance':
             return `Movimentar · ${dialog.value.account.name}`;
+        case 'holding':
+            return `Informar saldo · ${dialog.value.account.name}`;
     }
 });
 
@@ -92,6 +119,14 @@ function openAccount(account: AccountWithBalance) {
 
 function openBalance(account: AccountWithBalance, operation: BalanceOperation) {
     dialog.value = { kind: 'balance', account, operation };
+}
+
+function openHolding(account: AccountWithBalance, symbol: string | null = null) {
+    dialog.value = { kind: 'holding', account, symbol };
+}
+
+function cashBalance(account: AccountWithBalance): string | null {
+    return props.balances[String(account.id)] ?? null;
 }
 
 function displayBalance(account: AccountWithBalance): string {
@@ -247,7 +282,10 @@ function isForeignCurrency(currency: string): boolean {
                         >
                             <span class="record-name">
                                 <strong>{{ account.name }}</strong>
-                                <small>{{ accountKinds[account.kind] ?? account.kind }}</small>
+                                <small>
+                                    {{ accountKinds[account.kind] ?? account.kind }}
+                                    <template v-if="holdingsLine(account)"> · {{ holdingsLine(account) }}</template>
+                                </small>
                             </span>
                             <span class="record-value">
                                 <strong
@@ -292,7 +330,10 @@ function isForeignCurrency(currency: string): boolean {
                         >
                             <span class="record-name">
                                 <strong>{{ account.name }}</strong>
-                                <small>{{ accountKinds[account.kind] ?? account.kind }}</small>
+                                <small>
+                                    {{ accountKinds[account.kind] ?? account.kind }}
+                                    <template v-if="holdingsLine(account)"> · {{ holdingsLine(account) }}</template>
+                                </small>
                             </span>
                             <span class="record-value">
                                 <strong
@@ -372,19 +413,87 @@ function isForeignCurrency(currency: string): boolean {
                     </div>
 
                     <div class="mt-4">
-                        <p v-if="valuesHidden" class="text-sm text-secondary">
+                        <div v-if="fromStatement.has(dialog.account.id)" class="space-y-2">
+                            <p class="text-sm text-secondary">
+                                O saldo vem do extrato ({{
+                                    dialog.account.kind === 'credit_card' ? 'compras e parcelas' : 'movimentações'
+                                }}
+                                sincronizadas ou importadas). Para conferir, abra as movimentações.
+                            </p>
+                            <Link
+                                :href="`/statements?account_id=${dialog.account.id}`"
+                                class="btn btn-control min-h-11 w-full"
+                            >
+                                Ver movimentações
+                            </Link>
+                        </div>
+                        <p v-else-if="valuesHidden" class="text-sm text-secondary">
                             Mostre os valores para movimentar o saldo.
                         </p>
-                        <div v-else class="grid grid-cols-3 gap-2 max-[380px]:gap-1.5">
-                            <button
-                                v-for="(label, op) in balanceOperations"
-                                :key="op"
-                                type="button"
-                                class="btn btn-control min-h-11 w-full !px-2 text-center !text-[12.5px] min-[420px]:!px-3 min-[420px]:!text-sm"
-                                @click="openBalance(dialog.account, op)"
-                            >
-                                {{ label }}
-                            </button>
+                        <div v-else class="space-y-3">
+                            <template v-if="dialog.account.kind === 'crypto'">
+                                <ul v-if="holdingsOf(dialog.account.id).length" class="divide-y divide-divider">
+                                    <li v-for="holding in holdingsOf(dialog.account.id)" :key="holding.asset_id">
+                                        <button
+                                            type="button"
+                                            class="flex min-h-12 w-full items-center gap-3 rounded-xl px-1 py-2 text-left transition-[background-color,transform] duration-[160ms] hover:bg-row-hover active:scale-[0.99] motion-reduce:transform-none"
+                                            :aria-label="`Informar saldo de ${holding.symbol}`"
+                                            @click="openHolding(dialog.account, holding.symbol)"
+                                        >
+                                            <AssetAvatar
+                                                :name="holding.symbol"
+                                                :logo-url="holding.logo_url"
+                                                :asset-class="holding.class"
+                                            />
+                                            <span class="min-w-0 flex-1">
+                                                <strong class="block text-sm">{{ holding.symbol }}</strong>
+                                                <small class="block text-xs text-secondary">
+                                                    {{
+                                                        valuesHidden
+                                                            ? MASKED_QUANTITY
+                                                            : formatQuantity(holding.quantity)
+                                                    }}
+                                                </small>
+                                            </span>
+                                            <span class="num text-sm font-medium">
+                                                {{
+                                                    holding.market_value === null
+                                                        ? 'Sem cotação'
+                                                        : money(formatMoney(holding.market_value))
+                                                }}
+                                            </span>
+                                        </button>
+                                    </li>
+                                </ul>
+                                <button
+                                    type="button"
+                                    class="btn btn-action min-h-11 w-full"
+                                    @click="openHolding(dialog.account)"
+                                >
+                                    Informar saldo atual
+                                </button>
+                                <p class="text-xs leading-relaxed text-secondary">
+                                    Para carteiras sem integração, como a OKX Pay: informe quanto tem de cada moeda. A
+                                    cotação vem do CoinGecko.
+                                </p>
+                                <p
+                                    v-if="cashBalance(dialog.account) !== null || !holdingsOf(dialog.account.id).length"
+                                    class="pt-1 text-xs font-medium text-secondary"
+                                >
+                                    Dinheiro em reais nesta conta
+                                </p>
+                            </template>
+                            <div class="grid grid-cols-3 gap-2 max-[380px]:gap-1.5">
+                                <button
+                                    v-for="(label, op) in balanceOperations"
+                                    :key="op"
+                                    type="button"
+                                    class="btn btn-control min-h-11 w-full !px-2 text-center !text-[12.5px] min-[420px]:!px-3 min-[420px]:!text-sm"
+                                    @click="openBalance(dialog.account, op)"
+                                >
+                                    {{ label }}
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -403,7 +512,18 @@ function isForeignCurrency(currency: string): boolean {
                 :key="`${dialog.account.id}-${dialog.operation}`"
                 :account="dialog.account"
                 :initial-operation="dialog.operation"
-                :has-balance="dialog.account.balance !== null"
+                :has-balance="cashBalance(dialog.account) !== null"
+                @saved="closeDialog"
+                @cancel="openAccount(dialog.account)"
+            />
+
+            <HoldingForm
+                v-else-if="dialog.kind === 'holding'"
+                :key="`${dialog.account.id}-holding-${dialog.symbol ?? ''}`"
+                :account="dialog.account"
+                :coins="crypto_assets"
+                :holdings="holdingsOf(dialog.account.id)"
+                :initial-symbol="dialog.symbol"
                 @saved="closeDialog"
                 @cancel="openAccount(dialog.account)"
             />

@@ -9,7 +9,7 @@ use laravel::validation::{Sometimes, ValidRequest};
 use crate::actions::manual_edit;
 use crate::audit;
 use crate::http::actor::Actor;
-use crate::models::{Account, AccountKind, Institution, Origin};
+use crate::models::{Account, AccountKind, Asset, AssetClass, AssetItem, Institution, Origin};
 
 /// Corpo do POST (equivalente a um FormRequest no Laravel PHP).
 #[laravel::input(fills = Account)]
@@ -64,12 +64,30 @@ pub async fn index() -> laravel::Result<Page> {
         .order_by(Account::name)
         .get()
         .await?;
-    let balances = crate::services::balances::all().await?;
+    let balances = crate::services::balances::current().await?;
+    let holdings = crate::services::portfolio::by_account().await?;
+    let crypto_assets = crypto_choices().await?;
 
     Ok(inertia::render(
         "Accounts/Index",
-        props! { institutions, accounts, balances },
+        props! {
+            institutions, accounts, holdings, crypto_assets,
+            balances => balances.by_account,
+            statement_accounts => balances.from_statement
+        },
     ))
+}
+
+/// Moedas oferecidas em "Informar saldo atual": as cripto já cadastradas e as de cotação conhecida.
+async fn crypto_choices() -> laravel::Result<Vec<AssetItem>> {
+    Ok(Asset::query()
+        .filter(Asset::deleted_at.is_null() & Asset::class.eq(AssetClass::Crypto))
+        .order_by(Asset::symbol)
+        .get()
+        .await?
+        .into_iter()
+        .map(AssetItem::from)
+        .collect())
 }
 
 pub async fn store(input: ValidRequest<NewAccount>) -> laravel::Result<Redirect> {

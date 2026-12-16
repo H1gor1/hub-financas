@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 
 import {
+    defaultAccountKind,
     diffFields,
     filterAssets,
     groupAccountsByInstitution,
@@ -10,6 +11,7 @@ import {
     type Account,
     type Asset,
     type Institution,
+    withHoldings,
 } from './catalog';
 
 const makeInstitution = (overrides: Partial<Institution> = {}): Institution => ({
@@ -162,5 +164,38 @@ describe('diffFields', () => {
             name: 'Banco Inter',
             notes: 'Principal',
         });
+    });
+});
+
+describe('withHoldings', () => {
+    const holding = (account_id: number, market_value: string | null) => ({
+        account_id,
+        asset_id: 1,
+        symbol: 'BTC',
+        name: 'Bitcoin',
+        class: 'crypto',
+        logo_url: null,
+        quantity: '0.01',
+        market_value,
+    });
+
+    it('soma o valor das moedas ao dinheiro da conta e cria saldo para carteira só com cripto', () => {
+        expect(withHoldings({ '1': '0.55' }, [holding(1, '100.45'), holding(2, '3000'), holding(2, '50.5')])).toEqual({
+            '1': '101',
+            '2': '3050.5',
+        });
+    });
+
+    it('ignora moeda ainda sem cotação', () => {
+        expect(withHoldings({}, [holding(3, null)])).toEqual({});
+    });
+});
+
+describe('defaultAccountKind', () => {
+    it('sugere carteira cripto em exchange e carteira digital', () => {
+        expect(defaultAccountKind('exchange')).toBe('crypto');
+        expect(defaultAccountKind('wallet')).toBe('crypto');
+        expect(defaultAccountKind('bank')).toBe('checking');
+        expect(defaultAccountKind(undefined)).toBe('checking');
     });
 });
