@@ -200,23 +200,9 @@ impl Cash {
     }
 }
 
-/// Saldo de cada conta não excluída. Conta com extrato (`bank_movements`) usa o extrato;
-/// as demais usam os lançamentos de caixa. Assim a mesma conta nunca entra duas vezes.
+/// Saldo de cada conta não excluída, pela regra de `balances::current`.
 pub async fn cash(accounts: &[Account]) -> laravel::Result<Cash> {
-    let mut balances = super::balances::all().await?;
-    let bank = db::query!(
-        "SELECT m.account_id,
-                COALESCE(sum(m.amount) FILTER (WHERE m.status = 'posted' OR a.kind = 'credit_card'), 0) AS balance
-         FROM bank_movements m JOIN accounts a ON a.id = m.account_id
-         WHERE m.deleted_at IS NULL
-         GROUP BY m.account_id"
-    )
-    .select()
-    .await?;
-    for row in bank {
-        let balance: Decimal = row.try_get("balance")?;
-        balances.insert(row.try_get("account_id")?, balance);
-    }
+    let mut balances = super::balances::current().await?.by_account;
 
     let mut cash = Cash::default();
     for account in accounts {
