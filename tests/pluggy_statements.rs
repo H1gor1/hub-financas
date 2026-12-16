@@ -504,3 +504,635 @@ async fn reconcile_pluggy_command_reports_all_divergence_types_from_synthetic_du
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[laravel::test]
+async fn file_imported_after_pluggy_dedupes_without_duplicates_and_persists_pluggy_tx_id(app: Application) {
+    // Ordem inversa (Pluggy PRIMEIRO -> Arquivo DEPOIS): não pode duplicar!
+    let snap: Vec<providers::pluggy::Snapshot> = serde_json::from_value(json!([
+        {
+            "item_id": ITEM_ID,
+            "investments": [],
+            "accounts": [
+                {
+                    "account": {
+                        "id": "pg-chk-rev",
+                        "itemId": ITEM_ID,
+                        "type": "BANK",
+                        "subtype": "CHECKING_ACCOUNT",
+                        "name": "Nubank Conta",
+                        "number": "888888-1",
+                        "currencyCode": "BRL",
+                        "balance": 1204.60
+                    },
+                    "bills": [],
+                    "transactions": [
+                        {
+                            "id": "pg-tx-rev-1",
+                            "accountId": "pg-chk-rev",
+                            "providerId": "fitid-sal-01",
+                            "date": "2026-09-05T14:00:00Z",
+                            "description": "Pix recebido Empresa Exemplo",
+                            "currencyCode": "BRL",
+                            "amount": 1500.00,
+                            "type": "CREDIT",
+                            "status": "POSTED"
+                        },
+                        {
+                            "id": "pg-tx-rev-2",
+                            "accountId": "pg-chk-rev",
+                            "date": "2026-09-10T14:00:00Z",
+                            "description": "PADARIA AURORA LTDA",
+                            "currencyCode": "BRL",
+                            "amount": -65.40,
+                            "type": "DEBIT",
+                            "status": "POSTED"
+                        },
+                        {
+                            "id": "pg-tx-rev-3",
+                            "accountId": "pg-chk-rev",
+                            "date": "2026-09-15T14:00:00Z",
+                            "description": "Pagamento de fatura",
+                            "currencyCode": "BRL",
+                            "amount": -200.00,
+                            "type": "DEBIT",
+                            "status": "POSTED"
+                        },
+                        {
+                            "id": "pg-tx-rev-4",
+                            "accountId": "pg-chk-rev",
+                            "date": "2026-09-20T14:00:00Z",
+                            "description": "BANCA DE JORNAL",
+                            "currencyCode": "BRL",
+                            "amount": -30.00,
+                            "type": "DEBIT",
+                            "status": "POSTED"
+                        }
+                    ]
+                }
+            ]
+        }
+    ]))
+    .unwrap();
+
+    // 1. Sync Pluggy primeiro
+    let first = app::services::pluggy::sync::run_from_snapshots(&snap, "test")
+        .await
+        .unwrap();
+    assert_eq!(first.inserted, 4);
+    assert_eq!(BankMovement::query().count().await.unwrap(), 4);
+
+    // 2. Importa o arquivo OFX correspondente DEPOIS
+    via_proxy(app.post("/statements/imports"))
+        .attach(
+            "files[]",
+            Attachment::from_data(
+                synthetic_checking_ofx().as_bytes().to_vec(),
+                "NU_888888_01SET2026_30SET2026.ofx",
+            ),
+        )
+        .await
+        .assert_redirect();
+    let batch = ImportBatch::query()
+        .order_by(ImportBatch::id)
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    via_proxy(app.post(format!("/statements/imports/{}/confirm", batch.id)))
+        .await
+        .assert_redirect();
+
+    // Ainda exatamente 4 lançamentos (ZERO duplicados!) e `pluggy_transaction_id` preservado
+    let movs = BankMovement::query().get().await.unwrap();
+    assert_eq!(movs.len(), 4);
+    assert!(movs.iter().all(|m| m.pluggy_transaction_id.is_some()));
+    assert!(movs.iter().any(|m| m.external_id.as_deref() == Some("fitid-sal-01")));
+
+    // 3. Rodar Pluggy de novo continua idempotente (casa por `pluggy_transaction_id`)
+    let second = app::services::pluggy::sync::run_from_snapshots(&snap, "test")
+        .await
+        .unwrap();
+    assert_eq!(second.inserted, 0);
+    assert_eq!(BankMovement::query().count().await.unwrap(), 4);
+}
+
+#[laravel::test]
+async fn pluggy_reconnect_pending_upgrade_reserves_iof_nupay_and_unique_date_amount(app: Application) {
+    // 1. Importa arquivo com casos reais: Inter "Debito Automatico Fatura", Nubank NuPay 1/3 (-35.82) e IOF (-2.06)
+    let inter_ofx = r#"OFXHEADER:100
+DATA:OFXSGML
+<OFX><SIGNONMSGSRSV1><SONRS><FI><ORG>Banco Intermedium S/A</ORG><FID>077</FID></FI></SONRS></SIGNONMSGSRSV1>
+<BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>BRL</CURDEF>
+<BANKACCTFROM><BANKID>077</BANKID><ACCTID>445566-7</ACCTID></BANKACCTFROM>
+<BANKTRANLIST><DTSTART>20260901</DTSTART><DTEND>20260930</DTEND>
+<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20260902</DTPOSTED><TRNAMT>-134.88</TRNAMT><FITID>inter-fat-1</FITID><MEMO>Pagamento efetuado: "Debito Automatico Fatura Cartao Inter"</MEMO></STMTTRN>
+</BANKTRANLIST><LEDGERBAL><BALAMT>200.00</BALAMT><DTASOF>20260930</DTASOF></LEDGERBAL>
+</STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>"#;
+
+    let mp_csv = "INITIAL_BALANCE;CREDITS;DEBITS;FINAL_BALANCE\n0,00;1.001,55;-300,00;701,55\n\n\
+RELEASE_DATE;TRANSACTION_TYPE;REFERENCE_ID;TRANSACTION_NET_AMOUNT;PARTIAL_BALANCE\n\
+05-09-2026;Pix recebido Empresa Exemplo;20001;1.000,00;1.000,00\n\
+06-09-2026;Dinheiro reservado Cofrinho Teste;20002;-300,00;700,00\n\
+08-09-2026;Rendimentos ;20003;1,55;701,55\n";
+
+    let nu_cc_ofx = r#"OFXHEADER:100
+DATA:OFXSGML
+<OFX><SIGNONMSGSRSV1><SONRS><FI><ORG>NU PAGAMENTOS S.A.</ORG><FID>260</FID></FI></SONRS></SIGNONMSGSRSV1>
+<CREDITCARDMSGSRSV1><CCSTMTTRNRS><CCSTMTRS><CURDEF>BRL</CURDEF>
+<CCACCTFROM><ACCTID>nu-cc-7777</ACCTID></CCACCTFROM>
+<BANKTRANLIST><DTSTART>20260901</DTSTART><DTEND>20260930</DTEND>
+<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20260901</DTPOSTED><TRNAMT>-35.82</TRNAMT><FITID>nupay-1</FITID><MEMO>Farmacia Exemplo - NuPay - 1/3</MEMO></STMTTRN>
+<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20260910</DTPOSTED><TRNAMT>-2.06</TRNAMT><FITID>iof-1</FITID><MEMO>IOF de "Cloud Exemplo"</MEMO></STMTTRN>
+</BANKTRANLIST><LEDGERBAL><BALAMT>-37.88</BALAMT><DTASOF>20260930</DTASOF></LEDGERBAL>
+</CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1></OFX>"#;
+
+    via_proxy(app.post("/statements/imports"))
+        .attach(
+            "files[]",
+            Attachment::from_data(inter_ofx.as_bytes().to_vec(), "inter.ofx"),
+        )
+        .attach(
+            "files[]",
+            Attachment::from_data(mp_csv.as_bytes().to_vec(), "account_statement-sep.csv"),
+        )
+        .attach(
+            "files[]",
+            Attachment::from_data(nu_cc_ofx.as_bytes().to_vec(), "Nubank_2026-10-08.ofx"),
+        )
+        .await
+        .assert_redirect();
+    let batch = ImportBatch::query()
+        .order_by(ImportBatch::id)
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    via_proxy(app.post(format!("/statements/imports/{}/confirm", batch.id)))
+        .await
+        .assert_redirect();
+
+    // 2. Sync Pluggy com:
+    //    - Inter "Pagamento Fatura" (descrição diferente, mesma data+valor exato + saldo inicial derivado)
+    //    - MP com reservedBalances (Cofrinho Teste = 305.00), espelho +300 OUTROS vazado e 2 Rendimentos extras no mesmo timestamp
+    //    - Nubank cartão com NuPay -35.83 (diff 0.01), IOF -2.07 (diff 0.01), 1 PENDING que vira POSTED com ID novo e 1 PENDING que expira
+    let snap1: Vec<providers::pluggy::Snapshot> = serde_json::from_value(json!([
+        {
+            "item_id": "item-inter",
+            "investments": [],
+            "accounts": [{
+                "account": {
+                    "id": "pg-inter-v1", "itemId": "item-inter", "type": "BANK", "subtype": "CHECKING_ACCOUNT",
+                    "name": "BANCO INTER", "number": "445566-7", "currencyCode": "BRL", "balance": 205.00
+                },
+                "bills": [],
+                "transactions": [
+                    {
+                        "id": "pg-inter-fat", "accountId": "pg-inter-v1", "date": "2026-09-02T12:00:00Z",
+                        "description": "Pagamento efetuado - Pagamento Fatura - Titular Exemplo",
+                        "currencyCode": "BRL", "amount": -134.88, "type": "DEBIT", "status": "POSTED"
+                    },
+                    {
+                        "id": "pg-inter-post", "accountId": "pg-inter-v1", "date": "2026-10-02T12:00:00Z",
+                        "description": "Credito posterior", "currencyCode": "BRL", "amount": 5.00, "type": "CREDIT", "status": "POSTED"
+                    }
+                ]
+            }]
+        },
+        {
+            "item_id": "item-mp",
+            "investments": [],
+            "accounts": [{
+                "account": {
+                    "id": "pg-mp-v1", "itemId": "item-mp", "type": "BANK", "subtype": "CHECKING_ACCOUNT",
+                    "name": "Mercado Pago", "number": "998877-1", "currencyCode": "BRL", "balance": 701.55,
+                    "bankData": {
+                        "closingBalance": 701.55,
+                        "hasReservedBalance": true,
+                        "reservedBalances": [
+                            { "name": "Cofrinho Teste", "identification": "aaaa1111-bbbb-2222-cccc-333344445555", "availableAmounts": [{ "amount": 305.00, "currencyCode": "BRL" }] }
+                        ]
+                    }
+                },
+                "bills": [],
+                "transactions": [
+                    {
+                        "id": "pg-mp-1", "accountId": "pg-mp-v1", "date": "2026-09-05T15:00:00Z",
+                        "description": "Pix recebido Empresa Exemplo", "currencyCode": "BRL", "amount": 1000.00, "type": "CREDIT", "status": "POSTED"
+                    },
+                    {
+                        "id": "pg-mp-2", "accountId": "pg-mp-v1", "date": "2026-09-06T17:22:32.862Z",
+                        "description": "Dinheiro reservado Cofrinho Teste", "operationType": "TRANSFERENCIA_SALDO_RESERVADO",
+                        "currencyCode": "BRL", "amount": -300.00, "type": "DEBIT", "status": "POSTED"
+                    },
+                    {
+                        // Espelho vazado do cofrinho 197ms depois -> DEVE ser ignorado!
+                        "id": "pg-mp-leak-mirror", "accountId": "pg-mp-v1", "date": "2026-09-06T17:22:33.059Z",
+                        "description": "Dinheiro reservado", "operationType": "OUTROS",
+                        "currencyCode": "BRL", "amount": 300.00, "type": "CREDIT", "status": "POSTED"
+                    },
+                    {
+                        "id": "pg-mp-rend-chk", "accountId": "pg-mp-v1", "date": "2026-09-08T07:56:50.823Z",
+                        "description": "Rendimentos", "operationType": "RESGATE_APLIC_FINANCEIRA",
+                        "currencyCode": "BRL", "amount": 1.55, "type": "CREDIT", "status": "POSTED"
+                    },
+                    {
+                        // Rendimento de cofrinho no mesmo milissegundo -> DEVE ser ignorado na conta corrente!
+                        "id": "pg-mp-rend-box", "accountId": "pg-mp-v1", "date": "2026-09-08T07:56:50.823Z",
+                        "description": "Rendimentos", "operationType": "RESGATE_APLIC_FINANCEIRA",
+                        "currencyCode": "BRL", "amount": 2.88, "type": "CREDIT", "status": "POSTED"
+                    }
+                ]
+            }]
+        },
+        {
+            "item_id": "item-nu",
+            "investments": [],
+            "accounts": [{
+                "account": {
+                    "id": "pg-nu-cc-v1", "itemId": "item-nu", "type": "CREDIT", "subtype": "CREDIT_CARD",
+                    "name": "Nubank Gold", "number": "****7777", "currencyCode": "BRL", "balance": 107.88
+                },
+                "bills": [{ "id": "bill-nu-oct", "dueDate": "2026-10-08T00:00:00Z", "totalAmount": 37.90, "totalAmountCurrencyCode": "BRL" }],
+                "transactions": [
+                    {
+                        "id": "pg-nu-nupay", "accountId": "pg-nu-cc-v1", "date": "2026-09-05T12:00:00Z",
+                        "description": "Farmacia Exemplo", "currencyCode": "BRL", "amount": 35.83, "type": "DEBIT", "status": "POSTED",
+                        "creditCardMetadata": { "installmentNumber": 1, "totalInstallments": 3, "billId": "bill-nu-oct" }
+                    },
+                    {
+                        "id": "pg-nu-iof", "accountId": "pg-nu-cc-v1", "date": "2026-09-10T12:00:00Z",
+                        "description": "IOF de compra internacional", "currencyCode": "BRL", "amount": 2.07, "type": "DEBIT", "status": "POSTED",
+                        "creditCardMetadata": { "billId": "bill-nu-oct" }
+                    },
+                    {
+                        "id": "pg-nu-pend-upgrade", "accountId": "pg-nu-cc-v1", "date": "2026-10-02T12:00:00Z",
+                        "description": "Restaurante Pendente", "currencyCode": "BRL", "amount": 50.00, "type": "DEBIT", "status": "PENDING"
+                    },
+                    {
+                        "id": "pg-nu-pend-stale", "accountId": "pg-nu-cc-v1", "date": "2026-10-03T12:00:00Z",
+                        "description": "Autorizacao Cancelada", "currencyCode": "BRL", "amount": 20.00, "type": "DEBIT", "status": "PENDING"
+                    }
+                ]
+            }]
+        }
+    ]))
+    .unwrap();
+
+    let r1 = app::services::pluggy::sync::run_from_snapshots(&snap1, "test")
+        .await
+        .unwrap();
+    assert_eq!(
+        r1.matched_existing, 6,
+        "todos os 6 lançamentos dos 3 arquivos devem casar sem duplicar"
+    );
+    assert_eq!(
+        r1.skipped_reserve_leaks, 2,
+        "espelho +300 e rendimento de cofrinho 2.88 descartados"
+    );
+    assert_eq!(r1.reserve_accounts_synced, 1, "cofrinho criado como subconta Savings");
+
+    // Confere saldos derivados == Pluggy em todas as contas (incluindo o cofrinho!)
+    let summaries = app::services::statements::query::account_summaries().await.unwrap();
+    let inter_sum = summaries
+        .iter()
+        .find(|s| s.account_number.as_deref() == Some("445566-7"))
+        .unwrap();
+    assert_eq!(inter_sum.display_balance.normalized().to_string(), "205");
+    let mp_sum = summaries
+        .iter()
+        .find(|s| s.account_name.contains("Mercado Pago — Conta"))
+        .unwrap();
+    assert_eq!(mp_sum.display_balance.normalized().to_string(), "701.55");
+    let box_sum = summaries
+        .iter()
+        .find(|s| s.account_name.contains("Cofrinho Teste"))
+        .unwrap();
+    assert_eq!(box_sum.display_balance.normalized().to_string(), "305");
+    let nu_cc_sum = summaries
+        .iter()
+        .find(|s| s.account_name.contains("Nubank — Cartão"))
+        .unwrap();
+    // Pendentes (-50 e -20) NÃO entram em `computed_balance` / `outflows`, mas entram em `pending_balance` e `display_balance` (-107.88)
+    assert_eq!(nu_cc_sum.pending_count, 2);
+    assert_eq!(nu_cc_sum.pending_balance.normalized().to_string(), "-70");
+    assert_eq!(nu_cc_sum.display_balance.normalized().to_string(), "-107.88");
+
+    // 3. Simula RECONEXÃO Pluggy (novo `pluggy_account_id` + novos IDs de transação) + PENDING -> POSTED com ID NOVO + stale PENDING sumindo!
+    let snap2: Vec<providers::pluggy::Snapshot> = serde_json::from_value(json!([
+        {
+            "item_id": "item-inter-reconnected",
+            "investments": [],
+            "accounts": [{
+                "account": {
+                    "id": "pg-inter-v2-NEW", "itemId": "item-inter-reconnected", "type": "BANK", "subtype": "CHECKING_ACCOUNT",
+                    "name": "BANCO INTER", "number": "445566-7", "currencyCode": "BRL", "balance": 205.00
+                },
+                "bills": [],
+                "transactions": [
+                    {
+                        "id": "pg-inter-fat-NEWID", "accountId": "pg-inter-v2-NEW", "date": "2026-09-02T12:00:00Z",
+                        "description": "Pagamento efetuado - Pagamento Fatura - Titular Exemplo",
+                        "currencyCode": "BRL", "amount": -134.88, "type": "DEBIT", "status": "POSTED"
+                    },
+                    {
+                        "id": "pg-inter-post-NEWID", "accountId": "pg-inter-v2-NEW", "date": "2026-10-02T12:00:00Z",
+                        "description": "Credito posterior", "currencyCode": "BRL", "amount": 5.00, "type": "CREDIT", "status": "POSTED"
+                    }
+                ]
+            }]
+        },
+        {
+            "item_id": "item-nu",
+            "investments": [],
+            "accounts": [{
+                "account": {
+                    "id": "pg-nu-cc-v1", "itemId": "item-nu", "type": "CREDIT", "subtype": "CREDIT_CARD",
+                    "name": "Nubank Gold", "number": "****7777", "currencyCode": "BRL", "balance": 87.88
+                },
+                "bills": [{ "id": "bill-nu-oct", "dueDate": "2026-10-08T00:00:00Z", "totalAmount": 37.90, "totalAmountCurrencyCode": "BRL" }],
+                "transactions": [
+                    {
+                        "id": "pg-nu-nupay", "accountId": "pg-nu-cc-v1", "date": "2026-09-05T12:00:00Z",
+                        "description": "Farmacia Exemplo", "currencyCode": "BRL", "amount": 35.83, "type": "DEBIT", "status": "POSTED",
+                        "creditCardMetadata": { "installmentNumber": 1, "totalInstallments": 3, "billId": "bill-nu-oct" }
+                    },
+                    {
+                        "id": "pg-nu-iof", "accountId": "pg-nu-cc-v1", "date": "2026-09-10T12:00:00Z",
+                        "description": "IOF de compra internacional", "currencyCode": "BRL", "amount": 2.07, "type": "DEBIT", "status": "POSTED",
+                        "creditCardMetadata": { "billId": "bill-nu-oct" }
+                    },
+                    {
+                        // Virou POSTED com ID DIFERENTE -> deve promover a linha PENDING existente sem duplicar!
+                        "id": "pg-nu-posted-NEWID", "accountId": "pg-nu-cc-v1", "date": "2026-10-03T12:00:00Z",
+                        "description": "Restaurante Pendente", "currencyCode": "BRL", "amount": 50.00, "type": "DEBIT", "status": "POSTED"
+                    }
+                ]
+            }]
+        }
+    ]))
+    .unwrap();
+
+    let r2 = app::services::pluggy::sync::run_from_snapshots(&snap2, "test")
+        .await
+        .unwrap();
+    assert_eq!(
+        r2.inserted, 0,
+        "reconexão e promoção PENDING->POSTED não podem duplicar nada"
+    );
+    assert_eq!(
+        r2.stale_pending_removed, 1,
+        "autorização pendente cancelada deve ser removida"
+    );
+
+    // Conta Inter religada ao novo `pluggy_account_id` sem criar conta duplicada
+    let inter_accs = app::models::Account::query()
+        .filter(app::models::Account::account_number.eq("445566-7") & app::models::Account::deleted_at.is_null())
+        .get()
+        .await
+        .unwrap();
+    assert_eq!(inter_accs.len(), 1);
+    assert_eq!(inter_accs[0].pluggy_account_id.as_deref(), Some("pg-inter-v2-NEW"));
+
+    // Restaurante Pendente virou POSTED com 1 único registro e Autorizacao Cancelada foi soft-deletada
+    let nu_cc_movs = BankMovement::query()
+        .filter(BankMovement::account_id.eq(nu_cc_sum.account_id) & BankMovement::deleted_at.is_null())
+        .get()
+        .await
+        .unwrap();
+    let rest: Vec<_> = nu_cc_movs
+        .iter()
+        .filter(|m| m.description_normalized.contains("Restaurante Pendente"))
+        .collect();
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0].status, MovementStatus::Posted);
+    assert_eq!(rest[0].pluggy_transaction_id.as_deref(), Some("pg-nu-posted-NEWID"));
+    assert!(
+        !nu_cc_movs
+            .iter()
+            .any(|m| m.description_normalized.contains("Autorizacao Cancelada")),
+        "pendente expirada não deve permanecer ativa"
+    );
+
+    // Reconciliação no período fecha com 0 divergências reais e saldos batendo
+    let (totals, _md) = app::services::pluggy::reconcile::reconcile_snapshots(&snap1)
+        .await
+        .unwrap();
+    assert_eq!(totals.only_in_file, 0);
+    assert_eq!(totals.only_in_pluggy, 0);
+    assert_eq!(totals.date_divergences, 0);
+    assert_eq!(totals.amount_divergences, 0);
+    assert_eq!(totals.sign_divergences, 0);
+    assert_eq!(totals.out_of_period_after, 1);
+    assert_eq!(totals.reserve_leaks, 2);
+}
+
+fn order_checking_ofx() -> &'static str {
+    r#"OFXHEADER:100
+DATA:OFXSGML
+VERSION:102
+ENCODING:UTF-8
+CHARSET:NONE
+<OFX>
+<SIGNONMSGSRSV1><SONRS><FI><ORG>NU PAGAMENTOS S.A.</ORG><FID>260</FID></FI></SONRS></SIGNONMSGSRSV1>
+<BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>BRL</CURDEF>
+<BANKACCTFROM><BANKID>0260</BANKID><ACCTID>777777-1</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM>
+<BANKTRANLIST><DTSTART>20260901</DTSTART><DTEND>20260930</DTEND>
+<STMTTRN><TRNTYPE>CREDIT</TRNTYPE><DTPOSTED>20260905</DTPOSTED><TRNAMT>1500.00</TRNAMT><FITID>ord-sal</FITID><MEMO>Transferência recebida pelo Pix - Empresa Exemplo</MEMO></STMTTRN>
+<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20260915</DTPOSTED><TRNAMT>-200.00</TRNAMT><FITID>ord-fat</FITID><MEMO>Pagamento de fatura</MEMO></STMTTRN>
+<STMTTRN><TRNTYPE>CREDIT</TRNTYPE><DTPOSTED>20260921</DTPOSTED><TRNAMT>0.91</TRNAMT><FITID>ord-rend</FITID><MEMO>Rendimentos</MEMO></STMTTRN>
+</BANKTRANLIST>
+<LEDGERBAL><BALAMT>1300.91</BALAMT><DTASOF>20260930</DTASOF></LEDGERBAL>
+</STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>"#
+}
+
+fn order_snapshot() -> serde_json::Value {
+    let tx = |id: &str, date: &str, desc: &str, amount: f64| {
+        json!({
+            "id": id, "accountId": "ord-chk", "date": date, "description": desc,
+            "currencyCode": "BRL", "amount": amount, "status": "POSTED",
+            "type": if amount < 0.0 { "DEBIT" } else { "CREDIT" }
+        })
+    };
+    let card_tx = |id: &str, date: &str, desc: &str, amount: f64, meta: serde_json::Value, status: &str| {
+        json!({
+            "id": id, "accountId": "ord-cc", "date": date, "description": desc, "currencyCode": "BRL",
+            "amount": amount, "status": status, "type": if amount < 0.0 { "CREDIT" } else { "DEBIT" },
+            "creditCardMetadata": meta
+        })
+    };
+    json!([{
+        "item_id": ITEM_ID,
+        "investments": [],
+        "accounts": [
+            {
+                "account": {
+                    "id": "ord-chk", "itemId": ITEM_ID, "type": "BANK", "subtype": "CHECKING_ACCOUNT",
+                    "name": "Conta Nu", "number": "777777-1", "currencyCode": "BRL", "balance": 1400.00,
+                    "bankData": {
+                        "hasReservedBalance": true,
+                        "reservedBalances": [{ "name": "Cofrinho", "availableAmounts": [{ "amount": 500.00 }] }]
+                    }
+                },
+                "bills": [],
+                "transactions": [
+                    tx("p-tarifa", "2026-08-20T12:00:00Z", "Tarifa avulsa", -50.00),
+                    tx("p-sal", "2026-09-05T12:00:00Z", "Transferência recebida pelo Pix|Empresa Exemplo", 1500.00),
+                    tx("p-fat", "2026-09-15T12:00:00Z", "Pagamento efetuado", -200.00),
+                    // Lote multi-rendimento: conta (0,91) + cofrinhos no mesmo instante, cofrinho primeiro.
+                    tx("p-rend-a", "2026-09-21T10:00:00Z", "Rendimentos", 0.02),
+                    tx("p-rend-b", "2026-09-21T10:00:00Z", "Rendimentos", 0.91),
+                    tx("p-rend-c", "2026-09-21T10:00:00Z", "Rendimentos", 0.41)
+                ]
+            },
+            {
+                "account": {
+                    "id": "ord-cc", "itemId": ITEM_ID, "type": "CREDIT", "subtype": "CREDIT_CARD",
+                    "name": "Cartão Nu", "number": "****9999", "currencyCode": "BRL", "balance": 227.10
+                },
+                "bills": [{ "id": "ord-bill", "dueDate": "2026-10-08T12:00:00Z", "totalAmount": 107.10,
+                            "totalAmountCurrencyCode": "BRL" }],
+                "transactions": [
+                    // Pluggy data a parcela num dia diferente do arquivo: o arquivo manda.
+                    card_tx("c-parc", "2026-09-12T15:00:00Z", "Livraria Central", 80.00,
+                        json!({ "installmentNumber": 2, "totalInstallments": 6, "billId": "ord-bill" }), "POSTED"),
+                    card_tx("c-intl", "2026-09-12T12:00:00Z", "Cloud Service Intl", 50.00, json!({ "billId": "ord-bill" }), "POSTED"),
+                    card_tx("c-iof", "2026-09-12T12:00:00Z", "IOF de \"Cloud Service Intl\"", 2.10, json!({ "billId": "ord-bill" }), "POSTED"),
+                    card_tx("c-est", "2026-09-14T12:00:00Z", "Crédito de \"Loja Teste\"", -25.00, json!({ "billId": "ord-bill" }), "POSTED"),
+                    card_tx("c-fut", "2026-11-02T12:00:00Z", "Livraria Central", 120.00,
+                        json!({ "installmentNumber": 4, "totalInstallments": 6 }), "PENDING")
+                ]
+            }
+        ]
+    }])
+}
+
+async fn clear_statement_data() {
+    laravel::db::query!("DELETE FROM import_batches WHERE kind = 'bank_statement'")
+        .statement()
+        .await
+        .unwrap();
+    laravel::db::query!("DELETE FROM statement_balance_checks")
+        .statement()
+        .await
+        .unwrap();
+    laravel::db::query!("DELETE FROM bank_movements")
+        .statement()
+        .await
+        .unwrap();
+    laravel::db::query!("DELETE FROM credit_card_statements")
+        .statement()
+        .await
+        .unwrap();
+}
+
+/// Fotografia comparável das movimentações ativas: por conta, cada linha com data, valor, status e tipo.
+async fn movements_snapshot() -> Vec<String> {
+    let rows = laravel::db::query!(
+        "SELECT a.name || '|' || m.posted_on || '|' || m.amount || '|' || m.status || '|' || m.kind AS line \
+         FROM bank_movements m JOIN accounts a ON a.id = m.account_id \
+         WHERE m.deleted_at IS NULL ORDER BY 1"
+    )
+    .select()
+    .await
+    .unwrap();
+    rows.iter().map(|r| r.try_get::<String>("line").unwrap()).collect()
+}
+
+async fn run_order(app: &Application, dir: &std::path::Path, pluggy_first: bool) -> Vec<String> {
+    let snapshots: Vec<providers::pluggy::Snapshot> = serde_json::from_value(order_snapshot()).unwrap();
+    let chk = dir.join("NU_777777_01SET2026_30SET2026.ofx");
+    let card = dir.join("Nubank_2026-10-08.ofx");
+    std::fs::write(&chk, order_checking_ofx()).unwrap();
+    std::fs::write(&card, synthetic_card_ofx()).unwrap();
+    let import = || async {
+        app.command_args(["statements:import", chk.to_str().unwrap(), card.to_str().unwrap()])
+            .await
+            .assert_successful();
+    };
+
+    clear_statement_data().await;
+    if pluggy_first {
+        app::services::pluggy::sync::run_from_snapshots(&snapshots, "test")
+            .await
+            .unwrap();
+        import().await;
+    } else {
+        import().await;
+    }
+    app::services::pluggy::sync::run_from_snapshots(&snapshots, "test")
+        .await
+        .unwrap();
+
+    let again = app::services::pluggy::sync::run_from_snapshots(&snapshots, "test")
+        .await
+        .unwrap();
+    assert_eq!((again.inserted, again.updated), (0, 0), "segundo sync deve ser neutro");
+
+    // A conferência reconhece o lado do arquivo pelo lote de importação, qualquer que seja a ordem.
+    let (totals, _) = app::services::pluggy::reconcile::reconcile_snapshots(&snapshots)
+        .await
+        .unwrap();
+    let mut lines = movements_snapshot().await;
+    lines.push(format!(
+        "conferencia|{}|{}|{}",
+        totals.matched_exact, totals.only_in_file, totals.only_in_pluggy
+    ));
+    lines
+}
+
+#[laravel::test]
+async fn pluggy_first_then_files_matches_files_first_exactly(app: Application) {
+    let dir = std::env::temp_dir().join(format!("patrimonio-order-{}", laravel::str::uuid()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let files_first = run_order(&app, &dir, false).await;
+    let pluggy_first = run_order(&app, &dir, true).await;
+    assert_eq!(files_first, pluggy_first);
+    assert!(
+        pluggy_first.last().unwrap().starts_with("conferencia|7|0|"),
+        "{pluggy_first:?}"
+    );
+
+    // O rendimento da conta é o do arquivo; os do cofrinho não ficam na conta corrente.
+    let yields: Vec<&String> = pluggy_first.iter().filter(|l| l.contains("|2026-09-21|")).collect();
+    assert_eq!(yields.len(), 1, "{pluggy_first:?}");
+    assert!(yields[0].contains("|0.91|"));
+    // A parcela fica com a data do arquivo, não a da Pluggy.
+    assert!(pluggy_first.iter().any(|l| l.contains("|2026-08-02|-80")));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[laravel::test]
+async fn pluggy_only_keeps_every_batch_yield_and_file_import_drops_reserve_ones(app: Application) {
+    let snapshots: Vec<providers::pluggy::Snapshot> = serde_json::from_value(order_snapshot()).unwrap();
+    app::services::pluggy::sync::run_from_snapshots(&snapshots, "test")
+        .await
+        .unwrap();
+
+    let batch = BankMovement::query()
+        .filter(BankMovement::category.eq(app::services::pluggy::sync::RESERVE_YIELD_BATCH))
+        .count()
+        .await
+        .unwrap();
+    assert_eq!(batch, 3, "sem arquivo nada é descartado");
+
+    let dir = std::env::temp_dir().join(format!("patrimonio-yield-{}", laravel::str::uuid()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let chk = dir.join("NU_777777_01SET2026_30SET2026.ofx");
+    std::fs::write(&chk, order_checking_ofx()).unwrap();
+    app.command_args(["statements:import", chk.to_str().unwrap()])
+        .await
+        .assert_successful();
+
+    let live_yields = BankMovement::query()
+        .filter(BankMovement::description_original.eq("Rendimentos") & BankMovement::deleted_at.is_null())
+        .get()
+        .await
+        .unwrap();
+    assert_eq!(live_yields.len(), 1);
+    assert_eq!(live_yields[0].source, MovementSource::File);
+    assert_eq!(live_yields[0].pluggy_transaction_id.as_deref(), Some("p-rend-b"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

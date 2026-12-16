@@ -11,6 +11,8 @@ use crate::models::{Account, ImportBatch, ImportKind, ImportRow};
 use crate::services::statements::get_owner_name;
 use crate::services::statements::preview::{self, PreviewOptions, StatementBatchSummary, StatementUpload};
 
+const MAX_STATEMENT_FILE_BYTES: usize = 10 * 1024 * 1024;
+
 #[laravel::input]
 #[validate(anyone)]
 pub struct NewStatementImport {
@@ -62,6 +64,19 @@ pub async fn store(input: ValidRequest<NewStatementImport>) -> laravel::Result<R
         invalid!(files => "Selecione ao menos um arquivo de extrato ou fatura (OFX, CSV ou PDF).");
     }
 
+    if let Some(acc_id) = form.account_id {
+        if form.files.len() > 1 {
+            invalid!(account_id => "Escolha uma conta específica apenas ao enviar um único arquivo; para vários arquivos use detecção automática.");
+        }
+        let active_exists = Account::query()
+            .filter(Account::id.eq(acc_id) & Account::deleted_at.is_null())
+            .exists()
+            .await?;
+        if !active_exists {
+            invalid!(account_id => "Conta selecionada não existe ou foi excluída.");
+        }
+    }
+
     let mut buffers: Vec<(String, Vec<u8>)> = Vec::with_capacity(form.files.len());
     for file in &form.files {
         let name = file.client_name().to_string();
@@ -70,6 +85,9 @@ pub async fn store(input: ValidRequest<NewStatementImport>) -> laravel::Result<R
             invalid!(files => format!("Extensão não suportada em `{name}`. Envie OFX, CSV ou PDF."));
         }
         let bytes = file.bytes().await?;
+        if bytes.len() > MAX_STATEMENT_FILE_BYTES {
+            invalid!(files => format!("Arquivo `{name}` excede o limite de 10 MB."));
+        }
         buffers.push((name, bytes));
     }
 

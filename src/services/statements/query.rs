@@ -29,6 +29,9 @@ pub struct AccountStatementSummary {
     pub internal_transfers_count: i64,
     pub paired_transfers_count: i64,
     pub computed_balance: Decimal,
+    pub pending_count: i64,
+    pub pending_balance: Decimal,
+    pub display_balance: Decimal,
     pub latest_check: Option<StatementBalanceCheck>,
 }
 
@@ -50,12 +53,14 @@ pub async fn account_summaries() -> laravel::Result<Vec<AccountStatementSummary>
 
     let stats_rows = db::query!(
         "SELECT account_id, \
-                COUNT(*)::bigint AS total_count, \
-                COALESCE(SUM(CASE WHEN amount > 0 AND NOT is_internal_transfer THEN amount ELSE 0 END), 0) AS inflows, \
-                COALESCE(SUM(CASE WHEN amount < 0 AND NOT is_internal_transfer THEN amount ELSE 0 END), 0) AS outflows, \
-                COALESCE(SUM(CASE WHEN is_internal_transfer THEN 1 ELSE 0 END), 0)::bigint AS internal_count, \
-                COALESCE(SUM(CASE WHEN transfer_group_id IS NOT NULL THEN 1 ELSE 0 END), 0)::bigint AS paired_count, \
-                COALESCE(SUM(amount), 0) AS computed_balance \
+                COUNT(*) FILTER (WHERE status = 'posted')::bigint AS total_count, \
+                COALESCE(SUM(CASE WHEN status = 'posted' AND amount > 0 AND NOT is_internal_transfer THEN amount ELSE 0 END), 0) AS inflows, \
+                COALESCE(SUM(CASE WHEN status = 'posted' AND amount < 0 AND NOT is_internal_transfer THEN amount ELSE 0 END), 0) AS outflows, \
+                COALESCE(SUM(CASE WHEN status = 'posted' AND is_internal_transfer THEN 1 ELSE 0 END), 0)::bigint AS internal_count, \
+                COALESCE(SUM(CASE WHEN status = 'posted' AND transfer_group_id IS NOT NULL THEN 1 ELSE 0 END), 0)::bigint AS paired_count, \
+                COALESCE(SUM(CASE WHEN status = 'posted' THEN amount ELSE 0 END), 0) AS computed_balance, \
+                COUNT(*) FILTER (WHERE status = 'pending')::bigint AS pending_count, \
+                COALESCE(SUM(CASE WHEN status = 'pending' THEN amount ELSE 0 END), 0) AS pending_balance \
          FROM bank_movements \
          WHERE deleted_at IS NULL \
          GROUP BY account_id"
@@ -70,6 +75,8 @@ pub async fn account_summaries() -> laravel::Result<Vec<AccountStatementSummary>
         internal_count: i64,
         paired_count: i64,
         computed_balance: Decimal,
+        pending_count: i64,
+        pending_balance: Decimal,
     }
 
     let mut stats_map: BTreeMap<i64, RawStats> = BTreeMap::new();
@@ -84,12 +91,13 @@ pub async fn account_summaries() -> laravel::Result<Vec<AccountStatementSummary>
                 internal_count: row.try_get("internal_count")?,
                 paired_count: row.try_get("paired_count")?,
                 computed_balance: row.try_get::<Decimal>("computed_balance")?.normalized(),
+                pending_count: row.try_get("pending_count")?,
+                pending_balance: row.try_get::<Decimal>("pending_balance")?.normalized(),
             },
         );
     }
 
     let checks = StatementBalanceCheck::query()
-        .order_by(StatementBalanceCheck::as_of_date.desc())
         .order_by(StatementBalanceCheck::id.desc())
         .get()
         .await?;
@@ -115,7 +123,18 @@ pub async fn account_summaries() -> laravel::Result<Vec<AccountStatementSummary>
             internal_count: 0,
             paired_count: 0,
             computed_balance: Decimal::default(),
+            pending_count: 0,
+            pending_balance: Decimal::default(),
         });
+
+        // Para cartão de crédito, o saldo total comprometido (limite usado, equivalente ao saldo
+        // reportado pela Pluggy) inclui compras da fatura aberta e parcelas futuras pendentes;
+        // para contas bancárias, o saldo exibido considera apenas lançamentos liquidados (`posted`).
+        let display_balance = if account.kind == AccountKind::CreditCard {
+            (s.computed_balance.clone() + s.pending_balance.clone()).normalized()
+        } else {
+            s.computed_balance.clone()
+        };
 
         result.push(AccountStatementSummary {
             account_id: account.id,
@@ -134,6 +153,9 @@ pub async fn account_summaries() -> laravel::Result<Vec<AccountStatementSummary>
             internal_transfers_count: s.internal_count,
             paired_transfers_count: s.paired_count,
             computed_balance: s.computed_balance,
+            pending_count: s.pending_count,
+            pending_balance: s.pending_balance,
+            display_balance,
             latest_check: latest_check_map.remove(&account.id),
         });
     }
@@ -392,7 +414,7 @@ async fn gross_totals(account_id: i64) -> laravel::Result<(Decimal, Decimal)> {
         "SELECT COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END), 0) AS pos, \
                 COALESCE(SUM(CASE WHEN amount < 0 THEN amount ELSE 0 END), 0) AS neg \
          FROM bank_movements \
-         WHERE account_id = {account_id} AND deleted_at IS NULL"
+         WHERE account_id = {account_id} AND deleted_at IS NULL AND status = 'posted'"
     )
     .select()
     .await?;
@@ -417,7 +439,7 @@ async fn period_sum(account_id: i64, after: Option<Date>, until: Date) -> larave
             db::query!(
                 "SELECT COALESCE(SUM(amount), 0) AS total \
                  FROM bank_movements \
-                 WHERE account_id = {account_id} AND deleted_at IS NULL \
+                 WHERE account_id = {account_id} AND deleted_at IS NULL AND status = 'posted' \
                    AND posted_on > {start} AND posted_on <= {until}"
             )
             .select()
@@ -427,7 +449,7 @@ async fn period_sum(account_id: i64, after: Option<Date>, until: Date) -> larave
             db::query!(
                 "SELECT COALESCE(SUM(amount), 0) AS total \
                  FROM bank_movements \
-                 WHERE account_id = {account_id} AND deleted_at IS NULL \
+                 WHERE account_id = {account_id} AND deleted_at IS NULL AND status = 'posted' \
                    AND posted_on <= {until}"
             )
             .select()

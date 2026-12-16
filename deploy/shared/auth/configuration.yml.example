@@ -16,7 +16,7 @@ access_control:
 session:
   expiration: 1h
   inactivity: 15m
-  remember_me: -1
+  remember_me: 30d
   cookies:
     - domain: higorlino.dev
       authelia_url: https://auth.higorlino.dev

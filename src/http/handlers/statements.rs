@@ -3,7 +3,7 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
-use crate::models::{AccountKind, BankMovement, CreditCardStatement};
+use crate::models::{AccountKind, BankMovement, CreditCardStatement, MovementStatus};
 use crate::services::statements::{get_owner_name, query};
 
 #[laravel::query]
@@ -47,25 +47,34 @@ pub async fn index(Query(filters): Query<StatementFilters>) -> laravel::Result<P
     }
 
     match filters.filter.as_str() {
+        "pending" => {
+            q = q.filter(BankMovement::status.eq(MovementStatus::Pending));
+        }
         "income" => {
             q = q.filter(
-                BankMovement::amount.gt(laravel::numeric::Decimal::default())
+                BankMovement::status.eq(MovementStatus::Posted)
+                    & BankMovement::amount.gt(laravel::numeric::Decimal::default())
                     & BankMovement::is_internal_transfer.eq(false),
             );
         }
         "expense" => {
             q = q.filter(
-                BankMovement::amount.lt(laravel::numeric::Decimal::default())
+                BankMovement::status.eq(MovementStatus::Posted)
+                    & BankMovement::amount.lt(laravel::numeric::Decimal::default())
                     & BankMovement::is_internal_transfer.eq(false),
             );
         }
         "transfer" => {
-            q = q.filter(BankMovement::is_internal_transfer.eq(true));
+            q = q.filter(BankMovement::status.eq(MovementStatus::Posted) & BankMovement::is_internal_transfer.eq(true));
         }
         "installment" => {
-            q = q.filter(BankMovement::installment_total.is_not_null());
+            q = q.filter(
+                BankMovement::status.eq(MovementStatus::Posted) & BankMovement::installment_total.is_not_null(),
+            );
         }
-        _ => {}
+        _ => {
+            q = q.filter(BankMovement::status.eq(MovementStatus::Posted));
+        }
     }
 
     let category = filters.category.trim().to_string();

@@ -8,8 +8,9 @@ use laravel::validation::{Sometimes, ValidRequest};
 use crate::actions::manual_edit;
 use crate::audit;
 use crate::http::actor::Actor;
-use crate::models::{BankMovement, Origin};
+use crate::models::{BankMovement, BankMovementKind, Origin};
 use crate::services::statements::confirm::recompute_statement_total;
+use crate::services::statements::to_rust_decimal;
 
 #[laravel::input(fills = BankMovement)]
 #[validate(anyone)]
@@ -45,15 +46,33 @@ pub async fn update(mut movement: BankMovement, input: ValidRequest<EditBankMove
     }
 
     let locked_fields = manual_edit::lock(&movement.locked_fields, &form.sent_fields());
+    let unmarking_internal =
+        movement.is_internal_transfer && matches!(form.is_internal_transfer, Sometimes::Present(false));
+    let old_group = movement.transfer_group_id;
 
     db::transaction(async |tx| {
         audit::set_actor(tx, &actor, Origin::Manual).await?;
-        update!(movement {
-            manually_edited: true,
-            locked_fields,
-            ..form
-        })
-        .await?;
+        if unmarking_internal {
+            let restored_kind = restored_non_transfer_kind(&movement);
+            update!(movement {
+                manually_edited: true,
+                locked_fields,
+                transfer_group_id: None::<laravel::str::Uuid>,
+                kind: restored_kind,
+                ..form
+            })
+            .await?;
+            if let Some(gid) = old_group {
+                unlink_transfer_peers(gid, movement.id).await?;
+            }
+        } else {
+            update!(movement {
+                manually_edited: true,
+                locked_fields,
+                ..form
+            })
+            .await?;
+        }
         Ok(())
     })
     .await?;
@@ -64,13 +83,19 @@ pub async fn update(mut movement: BankMovement, input: ValidRequest<EditBankMove
 pub async fn destroy(mut movement: BankMovement, request: Request) -> laravel::Result<Redirect> {
     let Actor(actor) = Actor::from_request(&request);
     let statement_id = movement.statement_id;
+    let group_id = movement.transfer_group_id;
+    let movement_id = movement.id;
 
     db::transaction(async |tx| {
         audit::set_actor(tx, &actor, Origin::Manual).await?;
         update!(movement {
-            deleted_at: laravel::now()
+            deleted_at: laravel::now(),
+            transfer_group_id: None::<laravel::str::Uuid>,
         })
         .await?;
+        if let Some(gid) = group_id {
+            unlink_transfer_peers(gid, movement_id).await?;
+        }
         if let Some(stmt_id) = statement_id {
             recompute_statement_total(stmt_id).await?;
         }
@@ -79,4 +104,45 @@ pub async fn destroy(mut movement: BankMovement, request: Request) -> laravel::R
     .await?;
 
     Ok(Redirect::back())
+}
+
+fn restored_non_transfer_kind(m: &BankMovement) -> BankMovementKind {
+    match m.kind {
+        BankMovementKind::TransferIn | BankMovementKind::TransferOut => {
+            if to_rust_decimal(&m.amount).is_sign_negative() {
+                BankMovementKind::Expense
+            } else {
+                BankMovementKind::Income
+            }
+        }
+        other => other,
+    }
+}
+
+async fn unlink_transfer_peers(group_id: laravel::str::Uuid, exclude_id: i64) -> laravel::Result<()> {
+    let peers = BankMovement::query()
+        .filter(
+            BankMovement::transfer_group_id.eq(group_id)
+                & BankMovement::id.ne(exclude_id)
+                & BankMovement::deleted_at.is_null(),
+        )
+        .get()
+        .await?;
+
+    for mut peer in peers {
+        let locked = peer.locked_fields.0.iter().any(|l| l == "is_internal_transfer");
+        let next_kind = if locked {
+            peer.kind
+        } else {
+            restored_non_transfer_kind(&peer)
+        };
+        let next_internal = if locked { peer.is_internal_transfer } else { false };
+        update!(peer {
+            transfer_group_id: None::<laravel::str::Uuid>,
+            is_internal_transfer: next_internal,
+            kind: next_kind,
+        })
+        .await?;
+    }
+    Ok(())
 }

@@ -26,18 +26,45 @@ pub fn clean_description(raw: &str) -> String {
         .join(" ")
 }
 
-/// Extrai `(parcela, total)` de trechos como `"Parcela 1/5"` ou `"Parcela 2 de 6"`.
+/// Extrai `(parcela, total)` de trechos como `"Parcela 1/5"`, `"Parcela 2 de 6"`,
+/// `"Farmacia Exemplo - NuPay - 1/3"` ou `"ESTABELECIMENTO 11/12"`.
 pub fn extract_installment(text: &str) -> Option<(i16, i16)> {
     let folded = fold(text);
-    let idx = folded.find("parcela ")?;
-    let rest = folded[idx + "parcela ".len()..].trim_start();
+    if let Some(idx) = folded.find("parcela ") {
+        let rest = folded[idx + "parcela ".len()..].trim_start();
+        if let Some((a, b)) = split_pair(rest, '/')
+            && let Some(pair) = parse_installment_pair(a, b)
+        {
+            return Some(pair);
+        }
+        if let Some((a, b)) = split_pair_str(rest, " de ")
+            && let Some(pair) = parse_installment_pair(a, b)
+        {
+            return Some(pair);
+        }
+    }
 
-    if let Some((a, b)) = split_pair(rest, '/') {
-        return parse_installment_pair(a, b);
+    // Fallback para formatos sem a palavra "Parcela" no final da descrição
+    // (ex.: "Farmacia Exemplo - NuPay - 1/3", "SERVICO EXEMPLO 11/12").
+    let trimmed = folded.trim_end();
+    let last_token = trimmed.split_whitespace().last()?;
+    if let Some((a, b)) = last_token.split_once('/')
+        && !a.is_empty()
+        && !b.is_empty()
+        && a.bytes().all(|c| c.is_ascii_digit())
+        && b.bytes().all(|c| c.is_ascii_digit())
+    {
+        let before = trimmed[..trimmed.len() - last_token.len()].trim_end();
+        let preceded_by_date_word =
+            before.ends_with(" em") || before.ends_with(" dia") || before == "em" || before == "dia";
+        if !preceded_by_date_word
+            && let Some((num, total)) = parse_installment_pair(a, b)
+            && (2..=48).contains(&total)
+        {
+            return Some((num, total));
+        }
     }
-    if let Some((a, b)) = split_pair_str(rest, " de ") {
-        return parse_installment_pair(a, b);
-    }
+
     None
 }
 
@@ -83,7 +110,15 @@ pub fn extract_counterparty(raw: &str, name_hint: Option<&str>) -> Option<String
     let cleaned = clean_description(raw);
     let folded = fold(&cleaned);
 
-    // Nubank: "Transferência enviada pelo Pix - NOME - CPF..."
+    // Nubank Pluggy com separador `|`: "Transferência enviada pelo Pix|NOME", "Compra no débito|ESTABELECIMENTO"
+    if let Some((_, right)) = cleaned.split_once('|') {
+        let candidate = right.trim();
+        if !candidate.is_empty() && !is_generic_name(candidate) {
+            return Some(candidate.to_string());
+        }
+    }
+
+    // Nubank OFX: "Transferência enviada pelo Pix - NOME - CPF..."
     if folded.starts_with("transferencia enviada pelo pix - ")
         || folded.starts_with("transferencia recebida pelo pix - ")
         || folded.starts_with("transferencia recebida - ")
@@ -98,11 +133,12 @@ pub fn extract_counterparty(raw: &str, name_hint: Option<&str>) -> Option<String
         }
     }
 
-    // Mercado Pago: "Pix recebido NOME" / "Pix enviado NOME" / "Dinheiro reservado NOME"
+    // Mercado Pago: "Pix recebido NOME" / "Pix enviado NOME" / "Dinheiro reservado NOME" / "Dinheiro retirado NOME"
     for prefix in [
         "Pix recebido ",
         "Pix enviado ",
         "Dinheiro reservado ",
+        "Dinheiro retirado ",
         "Pagamento com Pix ",
         "Pagamento ",
         "Reembolso de pagamento ",
@@ -143,16 +179,25 @@ fn is_generic_name(name: &str) -> bool {
     f.starts_with("fatura cartao") || f.starts_with("pagamento fatura") || f.starts_with("nota bov")
 }
 
+/// Verifica se `word` aparece como palavra inteira no texto já normalizado (`fold`),
+/// evitando falsos positivos como `"pixel"` ao procurar `"pix"`.
+pub fn has_word(folded_text: &str, word: &str) -> bool {
+    folded_text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| tok == word)
+}
+
 /// Classifica uma movimentação de conta corrente / poupança.
 pub fn classify_bank(raw: &str, amount: Decimal, name_hint: Option<&str>) -> Classification {
     let normalized = clean_description(raw);
     let f = fold(&normalized);
     let counterparty = extract_counterparty(raw, name_hint);
 
-    // 1. Caixinha / reserva / aplicação RDB / porquinho
+    // 1. Caixinha / reserva / aplicação RDB / porquinho / cofrinho
     if f.starts_with("aplicacao rdb")
         || f.starts_with("resgate rdb")
         || f.starts_with("dinheiro reservado")
+        || f.starts_with("dinheiro retirado")
         || f.starts_with("aplicacao:")
         || f.starts_with("resgate:")
         || f.contains("cdb porquinho")
@@ -175,6 +220,7 @@ pub fn classify_bank(raw: &str, amount: Decimal, name_hint: Option<&str>) -> Cla
 
     // 2. Pagamento de fatura de cartão a partir da conta corrente
     if f.contains("pagamento de fatura")
+        || f.contains("pagamento fatura")
         || f.contains("fatura cartao")
         || f.contains("debito automatico fatura")
         || f.starts_with("pagto fatura")
@@ -203,18 +249,20 @@ pub fn classify_bank(raw: &str, amount: Decimal, name_hint: Option<&str>) -> Cla
         };
     }
 
-    // 4. Pix (pode ser transferência interna se parear com outra conta própria ou nome do titular)
-    let is_pix = f.contains("pix");
+    // 4. Pix (palavra inteira, para não confundir com "Google Pixel" etc.)
+    let is_pix = has_word(&f, "pix");
     let transfer_candidate = if is_pix {
         Some(TransferCandidateKind::OwnAccountPix)
     } else {
         None
     };
 
-    let kind = if amount.is_sign_positive() {
+    let kind = if amount > Decimal::ZERO {
         MovementKind::Income
-    } else {
+    } else if amount < Decimal::ZERO {
         MovementKind::Expense
+    } else {
+        MovementKind::Adjustment
     };
 
     let category = infer_category(&f, None);
@@ -267,11 +315,8 @@ pub fn classify_card(
         };
     }
 
-    // 3. Estorno / crédito no cartão (positivo)
-    if amount.is_sign_positive()
-        || f.starts_with("credito de ")
-        || f.starts_with("estorno")
-        || f.starts_with("reembolso")
+    // 3. Estorno / crédito no cartão (estritamente positivo; R$ 0,00 não é estorno)
+    if amount > Decimal::ZERO || f.starts_with("credito de ") || f.starts_with("estorno") || f.starts_with("reembolso")
     {
         return Classification {
             kind: MovementKind::CardRefund,

@@ -1,9 +1,9 @@
 //! Passo 2 da importação de extratos/faturas: gravação idempotente de contas, faturas,
 //! movimentações, conferências de saldo e pareamento automático de transferências internas.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use importers::statements::StatementCycle;
+use importers::statements::{BALLIST_YIELD_CATEGORY, StatementCycle};
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
@@ -13,14 +13,17 @@ use serde_json::json;
 use super::preview::{BalanceCheckPreview, StatementBatchSummary, StoredMovementCandidate};
 use super::transfers::{self, PairingReport};
 use super::{
-    dedupe_key_for_account, find_movement_by_dedupe_key, get_owner_name, lock_statement_imports,
-    resolve_or_create_account, save_owner_name, to_framework_date, to_framework_decimal, to_rust_decimal,
+    dedupe_key_for_account, derive_card_cycle_month, find_movement_by_dedupe_key, get_owner_name,
+    lock_statement_imports, resolve_or_create_account, save_owner_name, to_framework_date, to_framework_decimal,
+    to_rust_decimal,
 };
 use crate::audit;
 use crate::models::{
-    AccountKind, BankMovement, CreditCardStatement, ImportBatch, ImportKind, ImportRow, ImportStatus, MovementSource,
-    Origin, RowAction, StatementBalanceCheck,
+    Account, AccountKind, BankMovement, CreditCardStatement, ImportBatch, ImportKind, ImportRow, ImportStatus,
+    MovementSource, MovementStatus, Origin, RowAction, StatementBalanceCheck,
 };
+use crate::services::pluggy::matching::{PluggyCandidate, find_cross_source_match, find_unique_date_amount_match};
+use crate::services::pluggy::sync::{RESERVE_YIELD_BATCH, reconcile_opening_balance};
 
 #[derive(Debug, Default)]
 pub struct ConfirmSummary {
@@ -30,6 +33,7 @@ pub struct ConfirmSummary {
     pub duplicates_skipped: usize,
     pub accounts_touched: BTreeSet<i64>,
     pub pairing: PairingReport,
+    pub warnings: Vec<String>,
 }
 
 /// Confirma um ou mais lotes de extratos em ordem cronológica e executa o pareamento de transferências.
@@ -44,7 +48,7 @@ pub async fn confirm_batches(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    let touched_statements = db::transaction(async |tx| {
+    let pairing = db::transaction(async |tx| {
         lock_statement_imports(tx).await?;
         audit::set_actor(tx, actor, Origin::ImportStatement).await?;
 
@@ -69,6 +73,7 @@ pub async fn confirm_batches(
 
         let mut touched_statements: BTreeSet<i64> = BTreeSet::new();
         let mut checks_to_record: Vec<(i64, i64, StatementBatchSummary)> = Vec::new();
+        let mut matched_pluggy_ids: HashSet<i64> = HashSet::new();
 
         for (mut batch, mut batch_summary) in loaded {
             let account = resolve_or_create_account(&batch_summary.suggested_account, batch.account_id).await?;
@@ -84,11 +89,45 @@ pub async fn confirm_batches(
                 None
             };
 
+            // Carrega movimentações pré-existentes do Pluggy nesta conta para cruzamento inverso
+            // (quando o usuário importa arquivos DEPOIS da sincronização Pluggy, evita duplicar).
+            let opening_key = dedupe_key_for_account(account.id, "opening_balance");
+            let pluggy_movements = BankMovement::query()
+                .filter(
+                    BankMovement::account_id.eq(account.id)
+                        & BankMovement::source.eq(MovementSource::Pluggy)
+                        & BankMovement::deleted_at.is_null()
+                        & BankMovement::dedupe_key.ne(&opening_key),
+                )
+                .order_by(BankMovement::posted_on)
+                .order_by(BankMovement::id)
+                .get()
+                .await?;
+            let statement_cycles: HashMap<i64, String> = CreditCardStatement::query()
+                .filter(CreditCardStatement::account_id.eq(account.id) & CreditCardStatement::deleted_at.is_null())
+                .get()
+                .await?
+                .into_iter()
+                .map(|s| (s.id, s.cycle_month))
+                .collect();
+
             let rows = ImportRow::query()
                 .filter(ImportRow::import_batch_id.eq(batch.id))
                 .order_by(ImportRow::line)
                 .get()
                 .await?;
+
+            // Pré-conta ocorrências por `(posted_on, amount)` no lote para o fallback único arquivo → Pluggy.
+            let mut batch_date_amt_counts: HashMap<(Date, rust_decimal::Decimal), usize> = HashMap::new();
+            for row in &rows {
+                if let Some(parsed_json) = &row.parsed
+                    && let Ok(c) = serde_json::from_value::<StoredMovementCandidate>(parsed_json.clone())
+                    && let Ok(d) = c.posted_on.parse::<Date>()
+                    && let Ok(a) = c.amount.parse::<rust_decimal::Decimal>()
+                {
+                    *batch_date_amt_counts.entry((d, a.round_dp(2).normalize())).or_default() += 1;
+                }
+            }
 
             let mut counts: BTreeMap<String, usize> = BTreeMap::new();
             let mut internal_count = 0usize;
@@ -100,32 +139,98 @@ pub async fn confirm_batches(
                 };
                 let candidate: StoredMovementCandidate = serde_json::from_value(parsed_json)?;
                 let dedupe_key = dedupe_key_for_account(account.id, &candidate.dedupe_seed);
+                let posted_on = candidate.posted_on.parse::<Date>()?;
 
-                let statement_id = if let Some(stmt) = &explicit_statement {
-                    Some(stmt.id)
+                let (statement_id, resolved_cycle) = if let Some(stmt) = &explicit_statement {
+                    (Some(stmt.id), Some(stmt.cycle_month.clone()))
                 } else if account.kind == AccountKind::CreditCard {
-                    // CSV do cartão Inter não traz ciclo explícito: agrupa por mês do lançamento.
+                    // CSV sem ciclo explícito: deriva de closing_day/due_day da conta quando disponíveis.
                     let cycle_month = candidate
                         .cycle_month
                         .clone()
-                        .unwrap_or_else(|| candidate.posted_on.chars().take(7).collect());
+                        .unwrap_or_else(|| derive_card_cycle_month(posted_on, account.closing_day, account.due_day));
                     let stmt = upsert_simple_statement(account.id, &cycle_month, &account.currency).await?;
                     touched_statements.insert(stmt.id);
-                    Some(stmt.id)
+                    (Some(stmt.id), Some(cycle_month))
                 } else {
-                    None
+                    (None, None)
                 };
 
                 let existing = find_movement_by_dedupe_key(&dedupe_key).await?;
                 let (action, movement_id, message): (RowAction, Option<i64>, Option<String>) = match existing {
                     None => {
-                        let created =
-                            insert_movement(account.id, statement_id, batch.id, &dedupe_key, &candidate).await?;
-                        summary.inserted += 1;
-                        if candidate.is_internal_transfer {
-                            internal_count += 1;
+                        let cand_amt = candidate
+                            .amount
+                            .parse::<rust_decimal::Decimal>()
+                            .unwrap_or_default()
+                            .round_dp(2)
+                            .normalize();
+                        let pg_cand = PluggyCandidate {
+                            external_id: candidate.external_id.as_deref().unwrap_or(""),
+                            provider_id: None,
+                            posted_on,
+                            amount: cand_amt,
+                            kind: candidate.kind,
+                            description_original: &candidate.description_original,
+                            description_normalized: &candidate.description_normalized,
+                            counterparty: candidate.counterparty.as_deref(),
+                            installment_number: candidate.installment_number,
+                            installment_total: candidate.installment_total,
+                            cycle_month: resolved_cycle.as_deref(),
+                            is_internal_transfer: candidate.is_internal_transfer,
+                        };
+                        let same_key_cnt = batch_date_amt_counts.get(&(posted_on, cand_amt)).copied().unwrap_or(0);
+                        let matched_pluggy = if pluggy_movements.is_empty() {
+                            None
+                        } else {
+                            find_cross_source_match(&pg_cand, &pluggy_movements, &statement_cycles, &matched_pluggy_ids)
+                                .or_else(|| {
+                                    find_unique_date_amount_match(
+                                        &pg_cand,
+                                        same_key_cnt,
+                                        &pluggy_movements,
+                                        &matched_pluggy_ids,
+                                    )
+                                })
+                        };
+
+                        if let Some((matched, _)) = matched_pluggy {
+                            matched_pluggy_ids.insert(matched.id);
+                            if matched.category.as_deref() == Some(RESERVE_YIELD_BATCH) {
+                                drop_reserve_yield_siblings(matched, &pluggy_movements, &mut matched_pluggy_ids)
+                                    .await?;
+                            }
+                            let old_stmt = matched.statement_id;
+                            let matched_id = matched.id;
+                            enrich_pluggy_movement_from_file(
+                                matched.clone(),
+                                statement_id,
+                                batch.id,
+                                &dedupe_key,
+                                &candidate,
+                            )
+                            .await?;
+                            if let Some(sid) = old_stmt {
+                                touched_statements.insert(sid);
+                            }
+                            if let Some(sid) = statement_id {
+                                touched_statements.insert(sid);
+                            }
+                            summary.updated += 1;
+                            (
+                                RowAction::Changed,
+                                Some(matched_id),
+                                Some("Conciliado com lançamento já importado do Pluggy.".to_string()),
+                            )
+                        } else {
+                            let created =
+                                insert_movement(account.id, statement_id, batch.id, &dedupe_key, &candidate).await?;
+                            summary.inserted += 1;
+                            if candidate.is_internal_transfer {
+                                internal_count += 1;
+                            }
+                            (RowAction::New, Some(created.id), None)
                         }
-                        (RowAction::New, Some(created.id), None)
                     }
                     Some(entry) if entry.deleted_at.is_some() => {
                         summary.duplicates_skipped += 1;
@@ -241,24 +346,32 @@ pub async fn confirm_batches(
             }
         }
 
+        // Arquivo chegando depois da Pluggy muda a soma do histórico; o saldo inicial derivado precisa
+        // acompanhar, e uma mudança dele é sinal de algo a conferir.
+        for &account_id in &summary.accounts_touched {
+            if let Some(warning) = refresh_opening_balance(account_id).await? {
+                summary.warnings.push(warning);
+            }
+        }
+
         if let Some(ref owner) = detected_owner
             && get_owner_name().await?.is_none()
         {
             save_owner_name(owner).await?;
         }
 
-        Ok(touched_statements)
+        // Executa pareamento de transferências internas dentro da mesma transação travada.
+        let effective_owner = match &detected_owner {
+            Some(name) => Some(name.clone()),
+            None => get_owner_name().await?,
+        };
+        let pairing = transfers::pair_all_in_tx(tx, actor, effective_owner.as_deref()).await?;
+
+        Ok(pairing)
     })
     .await?;
 
-    let _ = touched_statements;
-
-    // Executa pareamento de transferências internas (Pix próprio, fatura ↔ pagamento, RDB/reserva).
-    let effective_owner = match detected_owner {
-        Some(name) => Some(name),
-        None => get_owner_name().await?,
-    };
-    summary.pairing = transfers::pair_all(actor, effective_owner.as_deref()).await?;
+    summary.pairing = pairing;
 
     Ok(summary)
 }
@@ -374,6 +487,130 @@ async fn insert_movement(
     .await
 }
 
+/// Enriquece um lançamento que chegou primeiro pelo Pluggy quando o arquivo OFX/CSV/PDF correspondente
+/// é importado depois: preserva `pluggy_transaction_id` e `locked_fields`, sem duplicar.
+async fn enrich_pluggy_movement_from_file(
+    mut entry: BankMovement,
+    statement_id: Option<i64>,
+    import_batch_id: i64,
+    file_dedupe_key: &str,
+    candidate: &StoredMovementCandidate,
+) -> laravel::Result<()> {
+    let locked = entry.locked_fields.0.clone();
+    let is_locked = |field: &str| locked.iter().any(|l| l == field);
+
+    let description_normalized = if is_locked("description_normalized") {
+        entry.description_normalized.clone()
+    } else {
+        candidate.description_normalized.clone()
+    };
+    let category = if is_locked("category") {
+        entry.category.clone()
+    } else {
+        candidate.category.clone().or(entry.category.clone())
+    };
+    let is_internal_transfer = if is_locked("is_internal_transfer") {
+        entry.is_internal_transfer
+    } else {
+        entry.is_internal_transfer || candidate.is_internal_transfer
+    };
+    let pluggy_tx_id = entry.pluggy_transaction_id.clone().or_else(|| {
+        (entry.source == MovementSource::Pluggy)
+            .then(|| entry.external_id.clone())
+            .flatten()
+    });
+    let next_ext = candidate.external_id.clone().or(entry.external_id.clone());
+
+    // O arquivo é a fonte da verdade: data, valor, tipo e descrição passam a ser os dele, e a linha
+    // vira `source = file` para que o próximo sync só a enriqueça.
+    update!(entry {
+        source: MovementSource::File,
+        origin: Origin::ImportStatement,
+        statement_id: statement_id.or(entry.statement_id),
+        import_batch_id: Some(import_batch_id),
+        status: MovementStatus::Posted,
+        kind: candidate.kind,
+        posted_on: candidate.posted_on.parse::<Date>()?,
+        amount: candidate.amount.parse::<Decimal>()?,
+        original_amount: parse_opt_decimal(&candidate.original_amount)?,
+        original_currency: candidate.original_currency.clone(),
+        fx_rate: parse_opt_decimal(&candidate.fx_rate)?,
+        description_original: &candidate.description_original,
+        external_id: next_ext,
+        pluggy_transaction_id: pluggy_tx_id,
+        description_normalized,
+        category,
+        installment_number: candidate.installment_number.or(entry.installment_number),
+        installment_total: candidate.installment_total.or(entry.installment_total),
+        is_internal_transfer,
+        counterparty: candidate.counterparty.clone().or(entry.counterparty.clone()),
+        dedupe_key: file_dedupe_key,
+        content_hash: Some(candidate.content_hash.clone()),
+    })
+    .await?;
+    Ok(())
+}
+
+/// Os outros rendimentos do mesmo lote eram dos cofrinhos: o arquivo mostrou qual era o da conta.
+async fn drop_reserve_yield_siblings(
+    matched: &BankMovement,
+    pluggy_movements: &[BankMovement],
+    used: &mut HashSet<i64>,
+) -> laravel::Result<()> {
+    let siblings: Vec<&BankMovement> = pluggy_movements
+        .iter()
+        .filter(|m| {
+            m.id != matched.id
+                && !used.contains(&m.id)
+                && m.posted_on == matched.posted_on
+                && m.category.as_deref() == Some(RESERVE_YIELD_BATCH)
+        })
+        .collect();
+    for sibling in siblings {
+        used.insert(sibling.id);
+        let mut row = sibling.clone();
+        update!(row {
+            deleted_at: laravel::now(),
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+/// Recalcula o saldo inicial derivado de uma conta já sincronizada com a Pluggy, usando o último
+/// saldo informado por ela. Devolve um aviso quando o valor muda.
+async fn refresh_opening_balance(account_id: i64) -> laravel::Result<Option<String>> {
+    let Some(check) = StatementBalanceCheck::query()
+        .filter(
+            StatementBalanceCheck::account_id.eq(account_id) & StatementBalanceCheck::source.eq(MovementSource::Pluggy),
+        )
+        .order_by(StatementBalanceCheck::id.desc())
+        .first()
+        .await?
+    else {
+        return Ok(None);
+    };
+    let account = Account::find_or_fail(account_id).await?;
+    let opening_key = dedupe_key_for_account(account_id, "opening_balance");
+    let amount_of = |row: Option<BankMovement>| {
+        row.filter(|m| m.deleted_at.is_none())
+            .map(|m| to_rust_decimal(&m.amount))
+            .unwrap_or_default()
+    };
+    let before = amount_of(find_movement_by_dedupe_key(&opening_key).await?);
+    reconcile_opening_balance(&account, to_rust_decimal(&check.reported_balance), check.as_of_date).await?;
+    let after = amount_of(find_movement_by_dedupe_key(&opening_key).await?);
+
+    Ok((before != after).then(|| {
+        format!(
+            "{}: saldo inicial derivado mudou de R$ {:.2} para R$ {:.2} com a importação; confira duplicidades.",
+            account.name,
+            before.round_dp(2),
+            after.round_dp(2)
+        )
+    }))
+}
+
 async fn update_unlocked_movement(
     mut entry: BankMovement,
     statement_id: Option<i64>,
@@ -398,8 +635,20 @@ async fn update_unlocked_movement(
         entry.is_internal_transfer || candidate.is_internal_transfer
     };
 
+    // O rendimento do `<BALLIST>` tem uma linha por mês: a exportação mais nova do mês manda no valor.
+    let (posted_on, amount) = if candidate.category.as_deref() == Some(BALLIST_YIELD_CATEGORY) {
+        (
+            candidate.posted_on.parse::<Date>()?,
+            candidate.amount.parse::<Decimal>()?,
+        )
+    } else {
+        (entry.posted_on, entry.amount.clone())
+    };
+
     update!(entry {
         statement_id: entry.statement_id.or(statement_id),
+        posted_on,
+        amount,
         description_normalized,
         category,
         is_internal_transfer,

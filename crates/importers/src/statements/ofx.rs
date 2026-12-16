@@ -10,8 +10,8 @@ use crate::hash::sha256;
 use crate::normalize::fold;
 use crate::statements::classify::{classify_bank, classify_card};
 use crate::statements::{
-    BalanceInfo, MovementKind, ParsedAccountKind, ParsedMovement, ParsedStatement, StatementCycle, StatementError,
-    StatementFormat,
+    BALLIST_YIELD_CATEGORY, BalanceInfo, MovementKind, ParsedAccountKind, ParsedMovement, ParsedStatement,
+    StatementCycle, StatementError, StatementFormat,
 };
 
 pub fn parse(file_name: &str, text: &str) -> Result<ParsedStatement, StatementError> {
@@ -168,16 +168,15 @@ pub fn parse(file_name: &str, text: &str) -> Result<ParsedStatement, StatementEr
     }
 
     // No Nubank conta corrente, `RENDIMENTO LIQUIDO` aparece em `<BALLIST>` fora do `<BANKTRANLIST>`,
-    // mas compõe o `LEDGERBAL`. Quando diferente de zero, geramos um lançamento de rendimento sintético.
+    // mas compõe o `LEDGERBAL` e não vem como transação na Pluggy. Vira um lançamento no fim do
+    // período com chave por mês: exportações sobrepostas do mesmo mês substituem o valor anterior.
     if !is_credit_card
         && let Some(yield_amt) = extra_yield
         && !yield_amt.is_zero()
         && let Some(posted_on) = period_end.or_else(|| balance_info.as_ref().map(|b| b.as_of_date))
     {
-        let start_str = period_start.map(|d| d.to_string()).unwrap_or_default();
-        let dedupe_seed = format!("ofx_yield:{start_str}:{posted_on}:{}", yield_amt.normalize());
-        let description_original = "Rendimento líquido no período (RDB)".to_string();
-        let content_hash = sha256(&format!("{dedupe_seed}|{}", yield_amt.normalize()));
+        let dedupe_seed = format!("ofx_yield:{}", posted_on.format("%Y-%m"));
+        let description = "Rendimento líquido no período (RDB)".to_string();
         let mut raw = BTreeMap::new();
         raw.insert("SOURCE".into(), "BALLIST:RENDIMENTO LIQUIDO".into());
         raw.insert("VALUE".into(), yield_amt.normalize().to_string());
@@ -193,15 +192,15 @@ pub fn parse(file_name: &str, text: &str) -> Result<ParsedStatement, StatementEr
             fx_rate: None,
             kind: MovementKind::Interest,
             external_id: None,
-            description_original: description_original.clone(),
-            description_normalized: description_original,
-            category: Some("yield".into()),
+            description_original: description.clone(),
+            description_normalized: description,
+            category: Some(BALLIST_YIELD_CATEGORY.into()),
             installment_number: None,
             installment_total: None,
             counterparty: None,
             transfer_candidate: None,
+            content_hash: sha256(&format!("{dedupe_seed}|{}|{posted_on}", yield_amt.normalize())),
             dedupe_seed,
-            content_hash,
             raw,
         });
     }

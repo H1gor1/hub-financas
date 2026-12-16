@@ -39,6 +39,9 @@ interface AccountSummary {
     internal_transfers_count: number;
     paired_transfers_count: number;
     computed_balance: string;
+    pending_count: number;
+    pending_balance: string;
+    display_balance: string;
     latest_check: BalanceCheck | null;
 }
 
@@ -98,7 +101,10 @@ const props = defineProps<{
     today: string;
 }>();
 
-const bankAccounts = computed(() => props.accounts.filter((a) => a.account_kind !== 'credit_card'));
+const bankAccounts = computed(() =>
+    props.accounts.filter((a) => a.account_kind !== 'credit_card' && a.account_kind !== 'savings'),
+);
+const reserveAccounts = computed(() => props.accounts.filter((a) => a.account_kind === 'savings'));
 const cardAccounts = computed(() => props.accounts.filter((a) => a.account_kind === 'credit_card'));
 
 const searchQuery = ref(props.filters.q);
@@ -116,13 +122,17 @@ watch(
     },
 );
 
-const filterPills = [
-    { key: '', label: 'Todos' },
-    { key: 'income', label: 'Entradas' },
-    { key: 'expense', label: 'Saídas' },
-    { key: 'transfer', label: 'Transferências' },
-    { key: 'installment', label: 'Parcelados' },
-];
+const filterPills = computed(() => {
+    const pending = props.selected_account?.pending_count ?? 0;
+    return [
+        { key: '', label: 'Todos' },
+        { key: 'income', label: 'Entradas' },
+        { key: 'expense', label: 'Saídas' },
+        { key: 'transfer', label: 'Transferências' },
+        { key: 'installment', label: 'Parcelados' },
+        { key: 'pending', label: pending > 0 ? `Pendentes (${pending})` : 'Pendentes' },
+    ];
+});
 
 function visit(patch: Partial<Filters>) {
     const next: Record<string, string | number> = {};
@@ -248,12 +258,17 @@ function formatCycleLabel(cycle: string): string {
 <template>
     <AppLayout title="Extratos e faturas">
         <template v-if="selected_account" #summary>
-            <HeroSummary :label="selected_account.account_name" :value="selected_account.computed_balance">
+            <HeroSummary :label="selected_account.account_name" :value="selected_account.display_balance">
                 <small>
                     {{ selected_account.institution_name }} ·
                     {{ accountKinds[selected_account.account_kind] ?? selected_account.account_kind }}
                     <template v-if="selected_account.account_number">
                         · {{ selected_account.account_number }}
+                    </template>
+                    <template v-if="selected_account.pending_count > 0">
+                        · {{ selected_account.pending_count }} pendente(s) ({{
+                            money(formatBRL(selected_account.pending_balance))
+                        }})
                     </template>
                 </small>
 
@@ -356,7 +371,47 @@ function formatCycleLabel(cycle: string): string {
                             </div>
                             <div class="text-right">
                                 <p class="num text-sm font-semibold">
-                                    {{ money(formatBRL(acc.computed_balance)) }}
+                                    {{ money(formatBRL(acc.display_balance)) }}
+                                </p>
+                                <p
+                                    v-if="acc.latest_check"
+                                    class="text-[11px]"
+                                    :class="
+                                        isZeroDecimal(acc.latest_check.difference) ? 'text-positive' : 'text-negative'
+                                    "
+                                >
+                                    {{ isZeroDecimal(acc.latest_check.difference) ? 'Confere' : 'Diferença' }}
+                                </p>
+                            </div>
+                        </button>
+                    </div>
+                </div>
+
+                <div v-if="reserveAccounts.length">
+                    <h2 class="mb-2 text-xs font-semibold tracking-wider text-secondary uppercase">
+                        Reservas e cofrinhos
+                    </h2>
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        <button
+                            v-for="acc in reserveAccounts"
+                            :key="acc.account_id"
+                            type="button"
+                            class="flex items-center gap-3 rounded-[18px] border px-4 py-3.5 text-left transition-[border-color,background-color,transform] duration-[160ms] hover:bg-row-hover active:scale-[0.99]"
+                            :class="
+                                selected_account?.account_id === acc.account_id
+                                    ? 'border-ink bg-row-hover'
+                                    : 'border-divider'
+                            "
+                            @click="selectAccount(acc.account_id)"
+                        >
+                            <Initials :name="acc.institution_name" />
+                            <div class="min-w-0 flex-1">
+                                <p class="truncate text-sm font-semibold">{{ acc.account_name }}</p>
+                                <p class="text-xs text-secondary">{{ acc.institution_name }}</p>
+                            </div>
+                            <div class="text-right">
+                                <p class="num text-sm font-semibold">
+                                    {{ money(formatBRL(acc.display_balance)) }}
                                 </p>
                                 <p
                                     v-if="acc.latest_check"
@@ -392,11 +447,14 @@ function formatCycleLabel(cycle: string): string {
                             <Initials :name="acc.institution_name" />
                             <div class="min-w-0 flex-1">
                                 <p class="truncate text-sm font-semibold">{{ acc.account_name }}</p>
-                                <p class="text-xs text-secondary">{{ acc.total_count }} lançamentos</p>
+                                <p class="text-xs text-secondary">
+                                    {{ acc.total_count }} lançamentos
+                                    <template v-if="acc.pending_count > 0"> · {{ acc.pending_count }} pend. </template>
+                                </p>
                             </div>
                             <div class="text-right">
                                 <p class="num text-sm font-semibold">
-                                    {{ money(formatBRL(acc.computed_balance)) }}
+                                    {{ money(formatBRL(acc.display_balance)) }}
                                 </p>
                                 <p
                                     v-if="acc.latest_check"

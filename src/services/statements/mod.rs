@@ -151,16 +151,81 @@ pub async fn save_owner_name(name: &str) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Busca lançamento existente pelo `pluggy_transaction_id` na conta (incluindo excluídos logicamente).
+pub(crate) async fn find_movement_by_pluggy_tx_id(
+    account_id: i64,
+    pluggy_tx_id: &str,
+) -> laravel::Result<Option<BankMovement>> {
+    BankMovement::query()
+        .filter(BankMovement::account_id.eq(account_id) & BankMovement::pluggy_transaction_id.eq(pluggy_tx_id))
+        .order_by(BankMovement::deleted_at.desc())
+        .first()
+        .await
+}
+
+/// Deriva o `cycle_month` (`YYYY-MM`, mês de vencimento da fatura) para um lançamento de cartão
+/// sem `bill_id`/ciclo explícito, respeitando `closing_day` e `due_day` da conta quando conhecidos.
+pub fn derive_card_cycle_month(posted_on: Date, closing_day: Option<i16>, due_day: Option<i16>) -> String {
+    let mut year = posted_on.year();
+    let mut month = posted_on.month();
+    let day = i16::from(posted_on.day());
+
+    let add_month = |y: &mut i16, m: &mut i8| {
+        if *m >= 12 {
+            *y += 1;
+            *m = 1;
+        } else {
+            *m += 1;
+        }
+    };
+
+    if let Some(close) = closing_day.filter(|&d| (1..=31).contains(&d)) {
+        if day > close {
+            add_month(&mut year, &mut month);
+        }
+        // Quando o vencimento cai no mês seguinte ao fechamento (ex.: fecha dia 25, vence dia 2)
+        if let Some(due) = due_day.filter(|&d| (1..=31).contains(&d))
+            && due < close
+        {
+            add_month(&mut year, &mut month);
+        }
+    } else if let Some(due) = due_day.filter(|&d| (1..=15).contains(&d))
+        && day > due
+    {
+        add_month(&mut year, &mut month);
+    }
+
+    format!("{year:04}-{month:02}")
+}
+
+/// Verifica se uma conta existente é compatível com o tipo de extrato/fatura importado.
+pub fn account_kind_compatible(account_kind: AccountKind, suggested_kind: AccountKind) -> bool {
+    match suggested_kind {
+        AccountKind::CreditCard => account_kind == AccountKind::CreditCard,
+        _ => matches!(
+            account_kind,
+            AccountKind::Checking | AccountKind::Savings | AccountKind::Other
+        ),
+    }
+}
+
 /// Tenta localizar uma conta existente para o extrato/fatura (sem criar nada).
 pub async fn find_matching_account(
     suggested: &SuggestedAccount,
     explicit_account_id: Option<i64>,
 ) -> laravel::Result<Option<Account>> {
     if let Some(id) = explicit_account_id {
-        return Account::query()
+        let acc = Account::query()
             .filter(Account::id.eq(id) & Account::deleted_at.is_null())
             .first()
-            .await;
+            .await?;
+        return match acc {
+            Some(a) if account_kind_compatible(a.kind, suggested.account_kind) => Ok(Some(a)),
+            Some(_) => Err(laravel::Error::msg(
+                "A conta selecionada não é compatível com o tipo de arquivo (conta bancária × cartão de crédito).",
+            )),
+            None => Err(laravel::Error::msg("Conta selecionada não existe ou foi excluída.")),
+        };
     }
 
     let accounts = Account::query()
@@ -168,19 +233,23 @@ pub async fn find_matching_account(
         .get()
         .await?;
 
+    let target_num = suggested.account_number.as_deref().filter(|s| !s.is_empty());
+
     // 1. Match exato por número de conta / identificador do cartão
-    if let Some(target_num) = suggested.account_number.as_deref().filter(|s| !s.is_empty())
-        && let Some(found) = accounts
-            .iter()
-            .find(|a| a.account_number.as_deref() == Some(target_num))
+    if let Some(num) = target_num
+        && let Some(found) = accounts.iter().find(|a| a.account_number.as_deref() == Some(num))
     {
         return Ok(Some(found.clone()));
     }
 
+    // Quando o arquivo informa um número de conta explícito, passos 2 e 3 só podem casar
+    // candidatas que ainda NÃO possuem número cadastrado (evita jogar um extrato na conta errada do mesmo banco).
+    let allow_candidate = |a: &&Account| target_num.is_none() || a.account_number.is_none();
+
     // 2. Match por código do banco + tipo da conta
     if let Some(code) = suggested.bank_code.as_deref().map(normalize_bank_code)
         && !code.is_empty()
-        && let Some(found) = accounts.iter().find(|a| {
+        && let Some(found) = accounts.iter().filter(allow_candidate).find(|a| {
             a.bank_code
                 .as_deref()
                 .map(normalize_bank_code)
@@ -205,7 +274,11 @@ pub async fn find_matching_account(
         .map(|i| i.id)
         .collect();
 
-    if let Some(found) = accounts.iter().find(|a| inst_ids.contains(&a.institution_id)) {
+    if let Some(found) = accounts
+        .iter()
+        .filter(allow_candidate)
+        .find(|a| inst_ids.contains(&a.institution_id))
+    {
         return Ok(Some(found.clone()));
     }
 
@@ -336,14 +409,45 @@ pub(crate) fn is_definitely_internal(
     }
 }
 
-/// Compara dois nomes de pessoa ignorando caixa, acentos e espaços repetidos.
+/// Compara dois nomes de pessoa exigindo igualdade normalizada ou mesmo núcleo de CPF mascarado
+/// (`•••.NNN.NNN-••` / `NNN.NNN.NNN-NN`), ou truncamento bancário de sufixo longo (>= 20 chars em fronteira de palavra).
 pub(crate) fn names_match(a: &str, b: &str) -> bool {
     let fa = fold(a);
     let fb = fold(b);
     if fa.is_empty() || fb.is_empty() {
         return false;
     }
-    fa == fb || (fa.len() >= 10 && fb.len() >= 10 && (fa.contains(&fb) || fb.contains(&fa)))
+    if fa == fb {
+        return true;
+    }
+    if let (Some(cpf_a), Some(cpf_b)) = (extract_cpf_core(a), extract_cpf_core(b)) {
+        return cpf_a == cpf_b;
+    }
+    // Alguns bancos truncam nomes completos longos no final (ex.: 24 caracteres).
+    let (short, long) = if fa.len() <= fb.len() { (&fa, &fb) } else { (&fb, &fa) };
+    short.len() >= 20
+        && short.split_whitespace().count() >= 3
+        && long.starts_with(short.as_str())
+        && long[short.len()..].starts_with(' ')
+}
+
+/// Extrai os 6 dígitos centrais de um CPF completo ou mascarado (`123.456.789-00` ou `•••.456.789-••`).
+fn extract_cpf_core(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    for i in 0..chars.len() {
+        // Procura padrão `.DDD.DDD-`
+        if chars.get(i) == Some(&'.')
+            && i + 8 < chars.len()
+            && chars[i + 1..i + 4].iter().all(|c| c.is_ascii_digit())
+            && chars[i + 4] == '.'
+            && chars[i + 5..i + 8].iter().all(|c| c.is_ascii_digit())
+            && chars[i + 8] == '-'
+        {
+            let core: String = chars[i + 1..i + 4].iter().chain(chars[i + 5..i + 8].iter()).collect();
+            return Some(core);
+        }
+    }
+    None
 }
 
 pub(crate) fn to_framework_decimal(v: rust_decimal::Decimal) -> Decimal {

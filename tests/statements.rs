@@ -168,8 +168,9 @@ async fn multi_file_upload_preview_confirm_pairs_transfers_and_checks_balances(a
         .unwrap();
     let nu_check = checks.iter().find(|c| c.account_id == nu_checking.id).unwrap();
     assert_eq!(nu_check.reported_balance.normalized(), dec("953"));
+    // O rendimento do BALLIST entra como lançamento, então o saldo calculado fecha com o arquivo.
     assert_eq!(nu_check.computed_balance.normalized(), dec("953"));
-    assert_eq!(nu_check.difference.normalized(), dec("0"));
+    assert!(nu_check.difference.normalized().is_zero());
 
     let nu_card = Account::query()
         .filter(Account::kind.eq(AccountKind::CreditCard))
@@ -371,4 +372,218 @@ async fn console_command_imports_files_idempotently_and_writes_report(app: Appli
     assert_eq!(BankMovement::query().count().await.unwrap(), 10);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[laravel::test]
+async fn explicit_account_validation_and_same_bank_account_isolation(app: Application) {
+    // Cria primeira conta Nubank (111111-0) importando extrato
+    via_proxy(app.post("/statements/imports"))
+        .attach(
+            "files[]",
+            Attachment::from_data(nubank_checking_ofx().as_bytes().to_vec(), "NU_111111_01AGO2026.ofx"),
+        )
+        .await
+        .assert_redirect();
+    let b1 = ImportBatch::query()
+        .order_by(ImportBatch::id.desc())
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    via_proxy(app.post(format!("/statements/imports/{}/confirm", b1.id)))
+        .await
+        .assert_redirect();
+
+    let acc1 = Account::query()
+        .filter(Account::account_number.eq("111111-0"))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+
+    // 1. Segundo extrato do MESMO banco (0260), mas com outro número de conta (222222-9),
+    //    NÃO pode cair na conta 111111-0 — deve criar uma conta separada!
+    let second_acc_ofx = nubank_checking_ofx().replace("111111-0", "222222-9");
+    via_proxy(app.post("/statements/imports"))
+        .attach(
+            "files[]",
+            Attachment::from_data(second_acc_ofx.as_bytes().to_vec(), "NU_222222_01AGO2026.ofx"),
+        )
+        .await
+        .assert_redirect();
+    let b2 = ImportBatch::query()
+        .order_by(ImportBatch::id.desc())
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    via_proxy(app.post(format!("/statements/imports/{}/confirm", b2.id)))
+        .await
+        .assert_redirect();
+
+    let checking_accounts = Account::query()
+        .filter(Account::kind.eq(AccountKind::Checking) & Account::deleted_at.is_null())
+        .get()
+        .await
+        .unwrap();
+    assert!(
+        checking_accounts
+            .iter()
+            .any(|a| a.account_number.as_deref() == Some("222222-9")),
+        "deve criar conta separada para outro número no mesmo banco"
+    );
+
+    // 2. Upload de 2 arquivos com `account_id` explícito deve ser rejeitado na validação
+    let acc1_id_str = acc1.id.to_string();
+    via_proxy(app.post("/statements/imports"))
+        .attach(
+            "files[]",
+            Attachment::from_data(nubank_checking_ofx().as_bytes().to_vec(), "a.ofx"),
+        )
+        .attach(
+            "files[]",
+            Attachment::from_data(nubank_card_ofx().as_bytes().to_vec(), "b.ofx"),
+        )
+        .form([("account_id", acc1_id_str.as_str())])
+        .await
+        .assert_redirect();
+    // Nenhum novo batch criado para o upload rejeitado
+    let latest_after_multi = ImportBatch::query()
+        .order_by(ImportBatch::id.desc())
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(latest_after_multi.id, b2.id);
+
+    // 3. Upload de fatura de cartão forçando `account_id` de conta corrente deve falhar sem criar lote
+    via_proxy(app.post("/statements/imports"))
+        .attach(
+            "files[]",
+            Attachment::from_data(nubank_card_ofx().as_bytes().to_vec(), "Nubank_2026-09-08.ofx"),
+        )
+        .form([("account_id", acc1_id_str.as_str())])
+        .await
+        .assert_redirect();
+    let latest_after_mismatch = ImportBatch::query()
+        .order_by(ImportBatch::id.desc())
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(latest_after_mismatch.id, b2.id);
+
+    // 4. Upload com conta soft-deletada deve ser rejeitado
+    let mut deleted_acc = acc1.clone();
+    laravel::model::update!(deleted_acc {
+        deleted_at: laravel::now(),
+    })
+    .await
+    .unwrap();
+    via_proxy(app.post("/statements/imports"))
+        .attach(
+            "files[]",
+            Attachment::from_data(nubank_checking_ofx().as_bytes().to_vec(), "c.ofx"),
+        )
+        .form([("account_id", acc1_id_str.as_str())])
+        .await
+        .assert_redirect();
+    let latest_after_deleted = ImportBatch::query()
+        .order_by(ImportBatch::id.desc())
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(latest_after_deleted.id, b2.id);
+}
+
+#[laravel::test]
+async fn transfer_pairing_respects_owner_locks_and_unlinks_peer_on_delete_or_unmark(app: Application) {
+    // 1. Pix de saída para terceiro no banco A e Pix de entrada do mesmo terceiro no banco B:
+    //    NÃO podem ser pareados como transferência interna!
+    let bank_a_ofx = r#"OFXHEADER:100
+DATA:OFXSGML
+<OFX><SIGNONMSGSRSV1><SONRS><FI><ORG>NU PAGAMENTOS S.A.</ORG><FID>260</FID></FI></SONRS></SIGNONMSGSRSV1>
+<BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>BRL</CURDEF>
+<BANKACCTFROM><BANKID>0260</BANKID><ACCTID>333333-1</ACCTID></BANKACCTFROM>
+<BANKTRANLIST><DTSTART>20260901</DTSTART><DTEND>20260930</DTEND>
+<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20260910</DTPOSTED><TRNAMT>-120.00</TRNAMT><FITID>p-terc-out</FITID><MEMO>Transferência enviada pelo Pix - Carlos Terceiro Exemplo - 111.222.333-44</MEMO></STMTTRN>
+<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20260912</DTPOSTED><TRNAMT>-250.00</TRNAMT><FITID>p-own-out</FITID><MEMO>Transferência enviada pelo Pix - Ana Paula Titular - 999.888.777-66</MEMO></STMTTRN>
+</BANKTRANLIST><LEDGERBAL><BALAMT>-370.00</BALAMT><DTASOF>20260930</DTASOF></LEDGERBAL>
+</STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>"#;
+
+    let bank_b_csv = "INITIAL_BALANCE;CREDITS;DEBITS;FINAL_BALANCE\n0,00;370,00;0,00;370,00\n\n\
+RELEASE_DATE;TRANSACTION_TYPE;REFERENCE_ID;TRANSACTION_NET_AMOUNT;PARTIAL_BALANCE\n\
+10-09-2026;Pix recebido Carlos Terceiro Exemplo;90001;120,00;120,00\n\
+12-09-2026;Pix recebido Ana Paula Titular;90002;250,00;370,00\n";
+
+    via_proxy(app.post("/statements/imports"))
+        .attach(
+            "files[]",
+            Attachment::from_data(bank_a_ofx.as_bytes().to_vec(), "nu.ofx"),
+        )
+        .attach(
+            "files[]",
+            Attachment::from_data(bank_b_csv.as_bytes().to_vec(), "mp.csv"),
+        )
+        .form([("owner_name", "Ana Paula Titular")])
+        .await
+        .assert_redirect();
+
+    let batch = ImportBatch::query()
+        .order_by(ImportBatch::id)
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    via_proxy(app.post(format!("/statements/imports/{}/confirm", batch.id)))
+        .await
+        .assert_redirect();
+
+    let all = BankMovement::query().order_by(BankMovement::id).get().await.unwrap();
+    assert_eq!(all.len(), 4);
+
+    // Pix de terceiro (120) NÃO foi pareado nem marcado como interno
+    let third_party: Vec<_> = all
+        .iter()
+        .filter(|m| m.description_original.contains("Carlos Terceiro"))
+        .collect();
+    assert_eq!(third_party.len(), 2);
+    assert!(
+        third_party
+            .iter()
+            .all(|m| !m.is_internal_transfer && m.transfer_group_id.is_none())
+    );
+
+    // Pix da titular (250) FOI pareado com transfer_group_id compartilhado
+    let own_pix: Vec<_> = all
+        .iter()
+        .filter(|m| m.description_original.contains("Ana Paula Titular"))
+        .collect();
+    assert_eq!(own_pix.len(), 2);
+    assert!(own_pix[0].transfer_group_id.is_some());
+    assert_eq!(own_pix[0].transfer_group_id, own_pix[1].transfer_group_id);
+
+    // Desmarcar `is_internal_transfer = false` em uma ponta limpa `transfer_group_id` e restaura `kind` da outra ponta
+    via_proxy(app.patch(format!("/statements/movements/{}", own_pix[0].id)))
+        .json(serde_json::json!({ "is_internal_transfer": false }))
+        .await
+        .assert_redirect();
+
+    let leg_a = BankMovement::find_or_fail(own_pix[0].id).await.unwrap();
+    let leg_b = BankMovement::find_or_fail(own_pix[1].id).await.unwrap();
+    assert!(!leg_a.is_internal_transfer);
+    assert!(leg_a.transfer_group_id.is_none());
+    assert!(!leg_b.is_internal_transfer);
+    assert!(leg_b.transfer_group_id.is_none());
+    assert_eq!(leg_b.kind, BankMovementKind::Income);
+
+    // Reexecutar pareamento respeita `locked_fields` na ponta desmarcada à mão (não repareia!)
+    via_proxy(app.post("/statements/transfers/pair"))
+        .json(serde_json::json!({ "owner_name": "Ana Paula Titular" }))
+        .await
+        .assert_redirect();
+    let leg_a_after = BankMovement::find_or_fail(own_pix[0].id).await.unwrap();
+    assert!(!leg_a_after.is_internal_transfer);
+    assert!(leg_a_after.transfer_group_id.is_none());
 }

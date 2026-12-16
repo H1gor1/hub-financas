@@ -135,9 +135,16 @@ pub fn parse_extracted_text(file_name: &str, text: &str) -> Result<ParsedStateme
                 continue;
             };
 
-            let Some(posted_on) = resolve_day_month(&day_month, reference_date) else {
+            let installment = extract_installment(&desc_part);
+            let Some(posted_on) = resolve_day_month(&day_month, reference_date, installment.map(|(n, _)| n)) else {
                 warnings.push(format!("PDF linha {}: data inválida ({day_month})", i));
                 continue;
+            };
+            // O PDF mostra a data da compra; a parcela 2 em diante entra na fatura no fechamento
+            // (mesma data usada pela Pluggy e pelo OFX do Nubank). A chave de dedupe segue a compra.
+            let billed_on = match (installment, period_end) {
+                (Some((n, _)), Some(closing)) if n >= 2 => closing,
+                _ => posted_on,
             };
 
             let signed_amount = match section {
@@ -160,7 +167,7 @@ pub fn parse_extracted_text(file_name: &str, text: &str) -> Result<ParsedStateme
                 _ => continue,
             };
 
-            let cls = classify_card(&desc_part, signed_amount, None, extract_installment(&desc_part));
+            let cls = classify_card(&desc_part, signed_amount, None, installment);
             let kind = if section == Section::BillMovements && signed_amount.is_sign_positive() {
                 MovementKind::CardPayment
             } else {
@@ -210,7 +217,7 @@ pub fn parse_extracted_text(file_name: &str, text: &str) -> Result<ParsedStateme
 
             entries.push(ParsedMovement {
                 line: entries.len() + 1,
-                posted_on,
+                posted_on: billed_on,
                 amount: signed_amount,
                 currency: "BRL".into(),
                 original_amount,
@@ -373,8 +380,8 @@ fn extract_consumos_period(
         if let Some(pos) = f.find("consumos de ") {
             let tail = &line[pos..];
             let dates: Vec<&str> = tail.split_whitespace().filter(|t| is_day_month(t)).collect();
-            let start = dates.first().and_then(|d| resolve_day_month(d, reference));
-            let end = dates.get(1).and_then(|d| resolve_day_month(d, reference));
+            let start = dates.first().and_then(|d| resolve_day_month(d, reference, None));
+            let end = dates.get(1).and_then(|d| resolve_day_month(d, reference, None));
             let mut amount = extract_brl_amount(line).and_then(|(_, v, _)| decimal_br(&v).ok().flatten());
             if amount.is_none()
                 && let Some(next) = lines.get(idx + 1)
@@ -431,13 +438,41 @@ fn is_day_month(token: &str) -> bool {
         && b[4].is_ascii_digit()
 }
 
-fn resolve_day_month(dm: &str, reference: NaiveDate) -> Option<NaiveDate> {
+fn resolve_day_month(dm: &str, reference: NaiveDate, installment_number: Option<i16>) -> Option<NaiveDate> {
     if !is_day_month(dm) {
         return None;
     }
     let day: u32 = dm[0..2].parse().ok()?;
     let month: u32 = dm[3..5].parse().ok()?;
-    let year = if month > reference.month() {
+
+    // Para parcelas antigas (`Parcela n/m` com n >= 2), a compra original ocorreu aproximadamente
+    // `n - 1` meses antes da emissão da fatura (podendo cruzar 1 ou mais viradas de ano).
+    if let Some(n) = installment_number
+        && n >= 2
+    {
+        let total_months = reference.year() * 12 + (reference.month() as i32 - 1) - i32::from(n - 1);
+        let expected_year = total_months.div_euclid(12);
+        let expected_month = (total_months.rem_euclid(12) + 1) as u32;
+        let expected_approx = NaiveDate::from_ymd_opt(expected_year, expected_month, day.min(28)).unwrap_or(reference);
+
+        let mut best: Option<(i64, NaiveDate)> = None;
+        for delta_year in -1..=1 {
+            let candidate_year = expected_year + delta_year;
+            if let Some(candidate) = NaiveDate::from_ymd_opt(candidate_year, month, day)
+                && candidate <= reference
+            {
+                let dist = (candidate - expected_approx).num_days().abs();
+                if best.is_none_or(|(d, _)| dist < d) {
+                    best = Some((dist, candidate));
+                }
+            }
+        }
+        if let Some((_, d)) = best {
+            return Some(d);
+        }
+    }
+
+    let year = if (month, day) > (reference.month(), reference.day()) {
         reference.year() - 1
     } else {
         reference.year()

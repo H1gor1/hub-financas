@@ -54,7 +54,47 @@ pub struct Account {
     #[serde(deserialize_with = "exact_decimal")]
     pub balance: Decimal,
     #[serde(default)]
+    pub bank_data: Option<BankData>,
+    #[serde(default)]
     pub credit_data: Option<CreditData>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BankData {
+    #[serde(default, deserialize_with = "optional_decimal")]
+    pub closing_balance: Option<Decimal>,
+    #[serde(default)]
+    pub has_reserved_balance: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
+    pub reserved_balances: Vec<ReservedBalance>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReservedBalance {
+    pub name: String,
+    #[serde(default)]
+    pub identification: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_null_vec")]
+    pub available_amounts: Vec<ReservedAvailableAmount>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReservedAvailableAmount {
+    #[serde(deserialize_with = "exact_decimal")]
+    pub amount: Decimal,
+    #[serde(default)]
+    pub currency_code: Option<String>,
+}
+
+fn deserialize_null_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[derive(Deserialize)]
@@ -97,6 +137,8 @@ pub struct Transaction {
     #[serde(rename = "type")]
     pub direction: Option<Direction>,
     pub status: Option<Status>,
+    #[serde(default)]
+    pub operation_type: Option<String>,
     pub credit_card_metadata: Option<CreditCardMetadata>,
     pub payment_data: Option<PaymentData>,
 }
@@ -107,6 +149,8 @@ pub struct CreditCardMetadata {
     pub installment_number: Option<u32>,
     pub total_installments: Option<u32>,
     pub bill_id: Option<String>,
+    #[serde(default)]
+    pub purchase_date: Option<Timestamp>,
 }
 
 #[derive(Deserialize)]
@@ -132,6 +176,8 @@ pub struct Participant {
 pub struct Bill {
     pub id: String,
     pub due_date: Timestamp,
+    #[serde(default)]
+    pub bill_closing_date: Option<Timestamp>,
     pub total_amount_currency_code: String,
     #[serde(deserialize_with = "exact_decimal")]
     pub total_amount: Decimal,
@@ -154,6 +200,8 @@ pub struct Investment {
     pub balance: Decimal,
     #[serde(default, deserialize_with = "optional_decimal")]
     pub quantity: Option<Decimal>,
+    #[serde(default)]
+    pub status: Option<String>,
 }
 
 pub struct ImportedEntry {

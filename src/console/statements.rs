@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use laravel::console::{Console, command};
 use providers::pluggy::Snapshot;
 
-use crate::services::pluggy::reconcile;
+use crate::services::pluggy::{reconcile, sync as pluggy_sync};
 use crate::services::statements::preview::{PreviewOptions, StatementUpload, preview_files};
 use crate::services::statements::{confirm, query, save_owner_name};
 
@@ -111,6 +111,9 @@ pub async fn import_statements(
             result.pairing.reserve_marked,
             result.pairing.owner_pix_marked,
         ));
+        for warning in &result.warnings {
+            console.warn(warning);
+        }
     }
 
     let summaries = query::account_summaries().await?;
@@ -198,9 +201,11 @@ pub async fn reconcile_pluggy(
         [
             "Contas",
             "Conciliados",
-            "Só arquivo",
-            "Só Pluggy",
-            "Pendentes",
+            "Só arq.",
+            "Só Pluggy (per.)",
+            "Fora per.",
+            "Pend.",
+            "Parc. fut.",
             "Div. data",
             "Div. valor",
             "Div. sinal",
@@ -210,13 +215,89 @@ pub async fn reconcile_pluggy(
             totals.matched_exact.to_string(),
             totals.only_in_file.to_string(),
             totals.only_in_pluggy.to_string(),
+            (totals.out_of_period_before + totals.out_of_period_after).to_string(),
             totals.pending_in_pluggy.to_string(),
+            totals.future_installments.to_string(),
             totals.date_divergences.to_string(),
             totals.amount_divergences.to_string(),
             totals.sign_divergences.to_string(),
         ]],
     );
     console.success(format!("Relatório gravado em {}", report.display()));
+
+    Ok(0)
+}
+
+/// Sincroniza um dump offline do `pluggy:dump` para o banco local usando o mesmo pipeline
+/// idempotente do sync online (contas, faturas, movimentações, saldo inicial e cofrinhos).
+#[command("statements:sync-pluggy")]
+pub async fn sync_pluggy_from_dump(
+    /// Caminho do arquivo JSON gerado pelo `pluggy:dump`. Se omitido, usa o mais recente em `.superpowers/sdd/fase-3/pluggy-dump/`.
+    dump: Option<PathBuf>,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let dump_path = match dump {
+        Some(path) => path,
+        None => match find_latest_pluggy_dump().await? {
+            Some(path) => path,
+            None => {
+                console.error(
+                    "Nenhum dump encontrado em .superpowers/sdd/fase-3/pluggy-dump/. Informe o caminho ou rode `pluggy:dump`.",
+                );
+                return Ok(1);
+            }
+        },
+    };
+
+    let raw = tokio::fs::read_to_string(&dump_path).await?;
+    let snapshots: Vec<Snapshot> = serde_json::from_str(&raw)?;
+    console.info(format!(
+        "Sincronizando {} item(ns) de {} para o banco local...",
+        snapshots.len(),
+        dump_path.display()
+    ));
+
+    let result = pluggy_sync::run_from_snapshots(&snapshots, "cli")
+        .await
+        .map_err(|err| laravel::Error::msg(err.to_string()))?;
+
+    console.success(format!(
+        "Sync concluído: {} conta(s), {} reserva(s), {} fatura(s), {} novo(s), {} atualizado(s), {} casado(s) com arquivo, {} vazamento(s) de cofrinho ignorado(s).",
+        result.accounts_synced,
+        result.reserve_accounts_synced,
+        result.bills_synced,
+        result.inserted,
+        result.updated,
+        result.matched_existing,
+        result.skipped_reserve_leaks,
+    ));
+
+    let summaries = query::account_summaries().await?;
+    if !summaries.is_empty() {
+        console.table(
+            ["Conta", "Lanç.", "Pend.", "Saldo exibido", "Saldo Pluggy", "Diferença"],
+            summaries.iter().map(|s| {
+                let rep = s
+                    .latest_check
+                    .as_ref()
+                    .map(|c| format!("R$ {}", c.reported_balance))
+                    .unwrap_or_else(|| "—".into());
+                let diff = s
+                    .latest_check
+                    .as_ref()
+                    .map(|c| format!("R$ {}", c.difference))
+                    .unwrap_or_else(|| "—".into());
+                [
+                    s.account_name.clone(),
+                    s.total_count.to_string(),
+                    s.pending_count.to_string(),
+                    format!("R$ {}", s.display_balance),
+                    rep,
+                    diff,
+                ]
+            }),
+        );
+    }
 
     Ok(0)
 }

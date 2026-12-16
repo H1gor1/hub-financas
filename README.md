@@ -193,6 +193,8 @@ Se o Authelia já estiver em `127.0.0.1:9091`, use o serviço atual e inclua uma
 
 Para uma instalação nova do Authelia compartilhado, use os exemplos em `deploy/shared/auth/`. O serviço opcional usa SQLite e bind apenas em loopback. Reserve a porta 9091 para ele.
 
+No exemplo, `remember_me: 30d` faz a opção "Lembrar de mim" do portal manter o dispositivo confiável por 30 dias; sem marcar a opção, a sessão segue os tempos de inatividade e expiração normais.
+
 ```sh
 install -d -m 700 ~/.config/patrimonio/auth
 install -m 600 deploy/shared/auth/configuration.yml.example ~/.config/patrimonio/auth/configuration.yml
