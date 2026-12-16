@@ -187,3 +187,55 @@ async fn the_okx_api_account_is_left_to_the_sync(app: Application) {
         .assert_inertia()
         .equals("accounts.0.origin", "import_okx");
 }
+
+#[laravel::test]
+async fn negative_or_malformed_balances_are_rejected(app: Application) {
+    let account = okx_pay().await;
+    for (body, field) in [
+        (json!({ "symbol": "BTC", "quantity": "-0.1" }), "quantity"),
+        (
+            json!({ "symbol": "BTC", "quantity": "0.1", "total_cost": "-5" }),
+            "total_cost",
+        ),
+        (json!({ "symbol": "BT-C", "quantity": "0.1" }), "symbol"),
+        (json!({ "symbol": "BTC" }), "quantity"),
+    ] {
+        via_proxy(app.post(format!("/accounts/{}/holdings", account.id)))
+            .json(body)
+            .await
+            .assert_invalid(&[field]);
+    }
+    assert_eq!(Transaction::query().count().await.unwrap(), 0);
+}
+
+#[laravel::test]
+async fn lowering_the_balance_keeps_the_average_price_without_a_sale(app: Application) {
+    let account = okx_pay().await;
+    for body in [
+        json!({ "symbol": "BTC", "quantity": "1", "total_cost": "300000" }),
+        json!({ "symbol": "BTC", "quantity": "0.4" }),
+    ] {
+        via_proxy(app.post(format!("/accounts/{}/holdings", account.id)))
+            .json(body)
+            .await
+            .assert_redirect();
+    }
+
+    let btc = Asset::query()
+        .filter(Asset::symbol.eq("BTC"))
+        .first()
+        .await
+        .unwrap()
+        .unwrap();
+    let position = app::models::PositionDaily::query()
+        .filter(app::models::PositionDaily::asset_id.eq(btc.id) & app::models::PositionDaily::account_id.is_null())
+        .order_by(app::models::PositionDaily::on_date.desc())
+        .first()
+        .await
+        .unwrap()
+        .expect("posição recalculada");
+    assert_eq!(position.quantity.normalized().to_string(), "0.4");
+    assert_eq!(position.avg_price.normalized().to_string(), "300000");
+    // Ajuste de saldo não é venda: não inventa lucro nem prejuízo.
+    assert_eq!(app::models::RealizedGain::query().count().await.unwrap(), 0);
+}
