@@ -925,3 +925,214 @@ DATA:OFXSGML
     assert_eq!(totals.out_of_period_after, 1);
     assert_eq!(totals.reserve_leaks, 2);
 }
+
+fn order_checking_ofx() -> &'static str {
+    r#"OFXHEADER:100
+DATA:OFXSGML
+VERSION:102
+ENCODING:UTF-8
+CHARSET:NONE
+<OFX>
+<SIGNONMSGSRSV1><SONRS><FI><ORG>NU PAGAMENTOS S.A.</ORG><FID>260</FID></FI></SONRS></SIGNONMSGSRSV1>
+<BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>BRL</CURDEF>
+<BANKACCTFROM><BANKID>0260</BANKID><ACCTID>777777-1</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM>
+<BANKTRANLIST><DTSTART>20260901</DTSTART><DTEND>20260930</DTEND>
+<STMTTRN><TRNTYPE>CREDIT</TRNTYPE><DTPOSTED>20260905</DTPOSTED><TRNAMT>1500.00</TRNAMT><FITID>ord-sal</FITID><MEMO>Transferência recebida pelo Pix - Empresa Exemplo</MEMO></STMTTRN>
+<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20260915</DTPOSTED><TRNAMT>-200.00</TRNAMT><FITID>ord-fat</FITID><MEMO>Pagamento de fatura</MEMO></STMTTRN>
+<STMTTRN><TRNTYPE>CREDIT</TRNTYPE><DTPOSTED>20260921</DTPOSTED><TRNAMT>0.91</TRNAMT><FITID>ord-rend</FITID><MEMO>Rendimentos</MEMO></STMTTRN>
+</BANKTRANLIST>
+<LEDGERBAL><BALAMT>1300.91</BALAMT><DTASOF>20260930</DTASOF></LEDGERBAL>
+</STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>"#
+}
+
+fn order_snapshot() -> serde_json::Value {
+    let tx = |id: &str, date: &str, desc: &str, amount: f64| {
+        json!({
+            "id": id, "accountId": "ord-chk", "date": date, "description": desc,
+            "currencyCode": "BRL", "amount": amount, "status": "POSTED",
+            "type": if amount < 0.0 { "DEBIT" } else { "CREDIT" }
+        })
+    };
+    let card_tx = |id: &str, date: &str, desc: &str, amount: f64, meta: serde_json::Value, status: &str| {
+        json!({
+            "id": id, "accountId": "ord-cc", "date": date, "description": desc, "currencyCode": "BRL",
+            "amount": amount, "status": status, "type": if amount < 0.0 { "CREDIT" } else { "DEBIT" },
+            "creditCardMetadata": meta
+        })
+    };
+    json!([{
+        "item_id": ITEM_ID,
+        "investments": [],
+        "accounts": [
+            {
+                "account": {
+                    "id": "ord-chk", "itemId": ITEM_ID, "type": "BANK", "subtype": "CHECKING_ACCOUNT",
+                    "name": "Conta Nu", "number": "777777-1", "currencyCode": "BRL", "balance": 1400.00,
+                    "bankData": {
+                        "hasReservedBalance": true,
+                        "reservedBalances": [{ "name": "Cofrinho", "availableAmounts": [{ "amount": 500.00 }] }]
+                    }
+                },
+                "bills": [],
+                "transactions": [
+                    tx("p-tarifa", "2026-08-20T12:00:00Z", "Tarifa avulsa", -50.00),
+                    tx("p-sal", "2026-09-05T12:00:00Z", "Transferência recebida pelo Pix|Empresa Exemplo", 1500.00),
+                    tx("p-fat", "2026-09-15T12:00:00Z", "Pagamento efetuado", -200.00),
+                    // Lote multi-rendimento: conta (0,91) + cofrinhos no mesmo instante, cofrinho primeiro.
+                    tx("p-rend-a", "2026-09-21T10:00:00Z", "Rendimentos", 0.02),
+                    tx("p-rend-b", "2026-09-21T10:00:00Z", "Rendimentos", 0.91),
+                    tx("p-rend-c", "2026-09-21T10:00:00Z", "Rendimentos", 0.41)
+                ]
+            },
+            {
+                "account": {
+                    "id": "ord-cc", "itemId": ITEM_ID, "type": "CREDIT", "subtype": "CREDIT_CARD",
+                    "name": "Cartão Nu", "number": "****9999", "currencyCode": "BRL", "balance": 227.10
+                },
+                "bills": [{ "id": "ord-bill", "dueDate": "2026-10-08T12:00:00Z", "totalAmount": 107.10,
+                            "totalAmountCurrencyCode": "BRL" }],
+                "transactions": [
+                    // Pluggy data a parcela num dia diferente do arquivo: o arquivo manda.
+                    card_tx("c-parc", "2026-09-12T15:00:00Z", "Livraria Central", 80.00,
+                        json!({ "installmentNumber": 2, "totalInstallments": 6, "billId": "ord-bill" }), "POSTED"),
+                    card_tx("c-intl", "2026-09-12T12:00:00Z", "Cloud Service Intl", 50.00, json!({ "billId": "ord-bill" }), "POSTED"),
+                    card_tx("c-iof", "2026-09-12T12:00:00Z", "IOF de \"Cloud Service Intl\"", 2.10, json!({ "billId": "ord-bill" }), "POSTED"),
+                    card_tx("c-est", "2026-09-14T12:00:00Z", "Crédito de \"Loja Teste\"", -25.00, json!({ "billId": "ord-bill" }), "POSTED"),
+                    card_tx("c-fut", "2026-11-02T12:00:00Z", "Livraria Central", 120.00,
+                        json!({ "installmentNumber": 4, "totalInstallments": 6 }), "PENDING")
+                ]
+            }
+        ]
+    }])
+}
+
+async fn clear_statement_data() {
+    laravel::db::query!("DELETE FROM import_batches WHERE kind = 'bank_statement'")
+        .statement()
+        .await
+        .unwrap();
+    laravel::db::query!("DELETE FROM statement_balance_checks")
+        .statement()
+        .await
+        .unwrap();
+    laravel::db::query!("DELETE FROM bank_movements")
+        .statement()
+        .await
+        .unwrap();
+    laravel::db::query!("DELETE FROM credit_card_statements")
+        .statement()
+        .await
+        .unwrap();
+}
+
+/// Fotografia comparável das movimentações ativas: por conta, cada linha com data, valor, status e tipo.
+async fn movements_snapshot() -> Vec<String> {
+    let rows = laravel::db::query!(
+        "SELECT a.name || '|' || m.posted_on || '|' || m.amount || '|' || m.status || '|' || m.kind AS line \
+         FROM bank_movements m JOIN accounts a ON a.id = m.account_id \
+         WHERE m.deleted_at IS NULL ORDER BY 1"
+    )
+    .select()
+    .await
+    .unwrap();
+    rows.iter().map(|r| r.try_get::<String>("line").unwrap()).collect()
+}
+
+async fn run_order(app: &Application, dir: &std::path::Path, pluggy_first: bool) -> Vec<String> {
+    let snapshots: Vec<providers::pluggy::Snapshot> = serde_json::from_value(order_snapshot()).unwrap();
+    let chk = dir.join("NU_777777_01SET2026_30SET2026.ofx");
+    let card = dir.join("Nubank_2026-10-08.ofx");
+    std::fs::write(&chk, order_checking_ofx()).unwrap();
+    std::fs::write(&card, synthetic_card_ofx()).unwrap();
+    let import = || async {
+        app.command_args(["statements:import", chk.to_str().unwrap(), card.to_str().unwrap()])
+            .await
+            .assert_successful();
+    };
+
+    clear_statement_data().await;
+    if pluggy_first {
+        app::services::pluggy::sync::run_from_snapshots(&snapshots, "test")
+            .await
+            .unwrap();
+        import().await;
+    } else {
+        import().await;
+    }
+    app::services::pluggy::sync::run_from_snapshots(&snapshots, "test")
+        .await
+        .unwrap();
+
+    let again = app::services::pluggy::sync::run_from_snapshots(&snapshots, "test")
+        .await
+        .unwrap();
+    assert_eq!((again.inserted, again.updated), (0, 0), "segundo sync deve ser neutro");
+
+    // A conferência reconhece o lado do arquivo pelo lote de importação, qualquer que seja a ordem.
+    let (totals, _) = app::services::pluggy::reconcile::reconcile_snapshots(&snapshots)
+        .await
+        .unwrap();
+    let mut lines = movements_snapshot().await;
+    lines.push(format!(
+        "conferencia|{}|{}|{}",
+        totals.matched_exact, totals.only_in_file, totals.only_in_pluggy
+    ));
+    lines
+}
+
+#[laravel::test]
+async fn pluggy_first_then_files_matches_files_first_exactly(app: Application) {
+    let dir = std::env::temp_dir().join(format!("patrimonio-order-{}", laravel::str::uuid()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let files_first = run_order(&app, &dir, false).await;
+    let pluggy_first = run_order(&app, &dir, true).await;
+    assert_eq!(files_first, pluggy_first);
+    assert!(
+        pluggy_first.last().unwrap().starts_with("conferencia|7|0|"),
+        "{pluggy_first:?}"
+    );
+
+    // O rendimento da conta é o do arquivo; os do cofrinho não ficam na conta corrente.
+    let yields: Vec<&String> = pluggy_first.iter().filter(|l| l.contains("|2026-09-21|")).collect();
+    assert_eq!(yields.len(), 1, "{pluggy_first:?}");
+    assert!(yields[0].contains("|0.91|"));
+    // A parcela fica com a data do arquivo, não a da Pluggy.
+    assert!(pluggy_first.iter().any(|l| l.contains("|2026-08-02|-80")));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[laravel::test]
+async fn pluggy_only_keeps_every_batch_yield_and_file_import_drops_reserve_ones(app: Application) {
+    let snapshots: Vec<providers::pluggy::Snapshot> = serde_json::from_value(order_snapshot()).unwrap();
+    app::services::pluggy::sync::run_from_snapshots(&snapshots, "test")
+        .await
+        .unwrap();
+
+    let batch = BankMovement::query()
+        .filter(BankMovement::category.eq(app::services::pluggy::sync::RESERVE_YIELD_BATCH))
+        .count()
+        .await
+        .unwrap();
+    assert_eq!(batch, 3, "sem arquivo nada é descartado");
+
+    let dir = std::env::temp_dir().join(format!("patrimonio-yield-{}", laravel::str::uuid()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let chk = dir.join("NU_777777_01SET2026_30SET2026.ofx");
+    std::fs::write(&chk, order_checking_ofx()).unwrap();
+    app.command_args(["statements:import", chk.to_str().unwrap()])
+        .await
+        .assert_successful();
+
+    let live_yields = BankMovement::query()
+        .filter(BankMovement::description_original.eq("Rendimentos") & BankMovement::deleted_at.is_null())
+        .get()
+        .await
+        .unwrap();
+    assert_eq!(live_yields.len(), 1);
+    assert_eq!(live_yields[0].source, MovementSource::File);
+    assert_eq!(live_yields[0].pluggy_transaction_id.as_deref(), Some("p-rend-b"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

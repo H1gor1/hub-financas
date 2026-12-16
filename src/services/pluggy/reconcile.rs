@@ -24,8 +24,7 @@ use super::matching::{
     multi_yield_timestamps, signed_pluggy_balance,
 };
 use crate::models::{
-    Account, AccountKind, BankMovement, BankMovementKind, CreditCardStatement, Institution, MovementSource,
-    MovementStatus, PluggyItem,
+    Account, AccountKind, BankMovement, BankMovementKind, CreditCardStatement, Institution, MovementStatus, PluggyItem,
 };
 use crate::services::statements::{map_movement_kind, to_framework_date, to_rust_decimal};
 
@@ -248,7 +247,7 @@ pub async fn reconcile_snapshots(snapshots: &[Snapshot]) -> laravel::Result<(Rec
             let file_movements = BankMovement::query()
                 .filter(
                     BankMovement::account_id.eq(local_acc.id)
-                        & BankMovement::source.eq(MovementSource::File)
+                        & BankMovement::import_batch_id.is_not_null()
                         & BankMovement::deleted_at.is_null(),
                 )
                 .order_by(BankMovement::posted_on)

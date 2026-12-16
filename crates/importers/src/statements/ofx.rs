@@ -10,8 +10,8 @@ use crate::hash::sha256;
 use crate::normalize::fold;
 use crate::statements::classify::{classify_bank, classify_card};
 use crate::statements::{
-    BalanceInfo, MovementKind, ParsedAccountKind, ParsedMovement, ParsedStatement, StatementCycle, StatementError,
-    StatementFormat,
+    BALLIST_YIELD_CATEGORY, BalanceInfo, MovementKind, ParsedAccountKind, ParsedMovement, ParsedStatement,
+    StatementCycle, StatementError, StatementFormat,
 };
 
 pub fn parse(file_name: &str, text: &str) -> Result<ParsedStatement, StatementError> {
@@ -167,18 +167,42 @@ pub fn parse(file_name: &str, text: &str) -> Result<ParsedStatement, StatementEr
         });
     }
 
-    // No Nubank conta corrente, `RENDIMENTO LIQUIDO` aparece em `<BALLIST>` fora do `<BANKTRANLIST>`
-    // e não existe como lançamento individual no Open Finance/Pluggy; além disso, emitir lançamento
-    // sintético por janela `{DTSTART}:{DTEND}` duplicaria em exportações com períodos sobrepostos.
-    // Registramos apenas aviso informativo para auditoria do saldo do arquivo.
+    // No Nubank conta corrente, `RENDIMENTO LIQUIDO` aparece em `<BALLIST>` fora do `<BANKTRANLIST>`,
+    // mas compõe o `LEDGERBAL` e não vem como transação na Pluggy. Vira um lançamento no fim do
+    // período com chave por mês: exportações sobrepostas do mesmo mês substituem o valor anterior.
     if !is_credit_card
         && let Some(yield_amt) = extra_yield
         && !yield_amt.is_zero()
+        && let Some(posted_on) = period_end.or_else(|| balance_info.as_ref().map(|b| b.as_of_date))
     {
-        warnings.push(format!(
-            "OFX reportou rendimento líquido de R$ {:.2} em <BALLIST> (fora do extrato de transações; já refletido no saldo final).",
-            yield_amt.round_dp(2)
-        ));
+        let dedupe_seed = format!("ofx_yield:{}", posted_on.format("%Y-%m"));
+        let description = "Rendimento líquido no período (RDB)".to_string();
+        let mut raw = BTreeMap::new();
+        raw.insert("SOURCE".into(), "BALLIST:RENDIMENTO LIQUIDO".into());
+        raw.insert("VALUE".into(), yield_amt.normalize().to_string());
+        raw.insert("DTEND".into(), posted_on.to_string());
+
+        entries.push(ParsedMovement {
+            line: entries.len() + 1,
+            posted_on,
+            amount: yield_amt.normalize(),
+            currency: currency.clone(),
+            original_amount: None,
+            original_currency: None,
+            fx_rate: None,
+            kind: MovementKind::Interest,
+            external_id: None,
+            description_original: description.clone(),
+            description_normalized: description,
+            category: Some(BALLIST_YIELD_CATEGORY.into()),
+            installment_number: None,
+            installment_total: None,
+            counterparty: None,
+            transfer_candidate: None,
+            content_hash: sha256(&format!("{dedupe_seed}|{}|{posted_on}", yield_amt.normalize())),
+            dedupe_seed,
+            raw,
+        });
     }
 
     let statement_cycle = if is_credit_card {

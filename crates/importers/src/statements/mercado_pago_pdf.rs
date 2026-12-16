@@ -140,6 +140,12 @@ pub fn parse_extracted_text(file_name: &str, text: &str) -> Result<ParsedStateme
                 warnings.push(format!("PDF linha {}: data inválida ({day_month})", i));
                 continue;
             };
+            // O PDF mostra a data da compra; a parcela 2 em diante entra na fatura no fechamento
+            // (mesma data usada pela Pluggy e pelo OFX do Nubank). A chave de dedupe segue a compra.
+            let billed_on = match (installment, period_end) {
+                (Some((n, _)), Some(closing)) if n >= 2 => closing,
+                _ => posted_on,
+            };
 
             let signed_amount = match section {
                 Section::BillMovements => {
@@ -211,7 +217,7 @@ pub fn parse_extracted_text(file_name: &str, text: &str) -> Result<ParsedStateme
 
             entries.push(ParsedMovement {
                 line: entries.len() + 1,
-                posted_on,
+                posted_on: billed_on,
                 amount: signed_amount,
                 currency: "BRL".into(),
                 original_amount,

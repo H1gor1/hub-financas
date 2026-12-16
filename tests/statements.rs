@@ -128,8 +128,8 @@ async fn multi_file_upload_preview_confirm_pairs_transfers_and_checks_balances(a
         .await
         .assert_redirect();
 
-    // 6 Nubank conta (BALLIST vira aviso, não linha sintética) + 4 Nubank cartão + 3 MP conta = 13
-    assert_eq!(BankMovement::query().count().await.unwrap(), 13);
+    // 7 Nubank conta (inclui rendimento líquido do BALLIST) + 4 Nubank cartão + 3 MP conta = 14
+    assert_eq!(BankMovement::query().count().await.unwrap(), 14);
     assert_eq!(
         Transaction::query().count().await.unwrap(),
         0,
@@ -168,8 +168,9 @@ async fn multi_file_upload_preview_confirm_pairs_transfers_and_checks_balances(a
         .unwrap();
     let nu_check = checks.iter().find(|c| c.account_id == nu_checking.id).unwrap();
     assert_eq!(nu_check.reported_balance.normalized(), dec("953"));
-    assert_eq!(nu_check.computed_balance.normalized(), dec("950"));
-    assert_eq!(nu_check.difference.normalized(), dec("-3"));
+    // O rendimento do BALLIST entra como lançamento, então o saldo calculado fecha com o arquivo.
+    assert_eq!(nu_check.computed_balance.normalized(), dec("953"));
+    assert!(nu_check.difference.normalized().is_zero());
 
     let nu_card = Account::query()
         .filter(Account::kind.eq(AccountKind::CreditCard))
@@ -210,7 +211,7 @@ async fn multi_file_upload_preview_confirm_pairs_transfers_and_checks_balances(a
     via_proxy(app.post(format!("/statements/imports/{}/confirm", latest.id)))
         .await
         .assert_redirect();
-    assert_eq!(BankMovement::query().count().await.unwrap(), 13);
+    assert_eq!(BankMovement::query().count().await.unwrap(), 14);
 
     // Tela principal de extratos renderiza com sucesso
     via_proxy(app.get("/statements"))
@@ -358,7 +359,7 @@ async fn console_command_imports_files_idempotently_and_writes_report(app: Appli
     .await
     .assert_successful();
 
-    assert_eq!(BankMovement::query().count().await.unwrap(), 9);
+    assert_eq!(BankMovement::query().count().await.unwrap(), 10);
     let report_text = std::fs::read_to_string(&report).unwrap();
     assert!(report_text.contains("Conferência de Importação"));
     assert!(report_text.contains("Nubank — Conta corrente"));
@@ -368,7 +369,7 @@ async fn console_command_imports_files_idempotently_and_writes_report(app: Appli
     app.command_args(["statements:import", f1.to_str().unwrap(), f2.to_str().unwrap()])
         .await
         .assert_successful();
-    assert_eq!(BankMovement::query().count().await.unwrap(), 9);
+    assert_eq!(BankMovement::query().count().await.unwrap(), 10);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

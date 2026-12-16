@@ -111,6 +111,9 @@ pub async fn import_statements(
             result.pairing.reserve_marked,
             result.pairing.owner_pix_marked,
         ));
+        for warning in &result.warnings {
+            console.warn(warning);
+        }
     }
 
     let summaries = query::account_summaries().await?;

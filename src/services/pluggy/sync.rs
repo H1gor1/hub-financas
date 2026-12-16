@@ -36,6 +36,10 @@ use crate::services::statements::{
     to_framework_decimal, to_rust_decimal,
 };
 
+/// Categoria dos rendimentos de um lote multi-rendimento (conta + cofrinhos no mesmo instante)
+/// ainda sem arquivo para dizer qual deles é o da conta.
+pub const RESERVE_YIELD_BATCH: &str = "reserve_yield_batch";
+
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct PluggySyncReport {
     pub items_synced: usize,
@@ -550,6 +554,7 @@ async fn persist_collected(collected: &[CollectedItem], actor: &str) -> Result<P
                 let mut matched_yield_ts: HashSet<laravel::time::Timestamp> = HashSet::new();
                 let mut kept_pending_ids: HashSet<i64> = HashSet::new();
                 let mut upgraded_pending_ids: HashSet<i64> = HashSet::new();
+                let mut batch_yield_rows: Vec<(laravel::time::Timestamp, BankMovement)> = Vec::new();
 
                 // Passo A: Já existe por `pluggy_transaction_id` / `dedupe_key` OU casa fortemente contra lançamento existente.
                 for (idx, p) in prepared.iter().enumerate() {
@@ -572,6 +577,9 @@ async fn persist_collected(collected: &[CollectedItem], actor: &str) -> Result<P
                             enrich_file_movement(existing, &cand, p.statement_id).await?;
                             report.matched_existing += 1;
                             continue;
+                        }
+                        if p.is_yield && multi_yield_ts.contains(&p.raw_timestamp) {
+                            batch_yield_rows.push((p.raw_timestamp, existing.clone()));
                         }
                         if existing.status == MovementStatus::Pending && p.status == MovementStatus::Pending {
                             kept_pending_ids.insert(existing.id);
@@ -635,7 +643,19 @@ async fn persist_collected(collected: &[CollectedItem], actor: &str) -> Result<P
 
                 // Passo C: Restantes são novos do Pluggy — filtra rendimentos de cofrinho vazados,
                 // promove pendentes anteriores (`PENDING -> POSTED` com novo ID) ou insere.
-                let mut pure_pluggy_yield_kept: HashSet<laravel::time::Timestamp> = HashSet::new();
+                // Rendimentos de um lote que já casou com o arquivo, gravados antes por um sync sem arquivo,
+                // eram dos cofrinhos: saem agora (reconsideração).
+                for (ts, row) in &batch_yield_rows {
+                    if matched_yield_ts.contains(ts) && row.source == MovementSource::Pluggy {
+                        let mut row = row.clone();
+                        update!(row {
+                            deleted_at: laravel::now(),
+                        })
+                        .await?;
+                        report.skipped_reserve_leaks += 1;
+                    }
+                }
+
                 for (idx, p) in prepared.iter().enumerate() {
                     if handled_indices.contains(&idx) {
                         continue;
@@ -643,17 +663,12 @@ async fn persist_collected(collected: &[CollectedItem], actor: &str) -> Result<P
 
                     // Rendimentos extras no mesmo timestamp exato de um lote multi-rendimento em conta com
                     // cofrinhos (Mercado Pago): pertencem aos cofrinhos em `reservedBalances`, não à conta corrente.
-                    if p.is_yield && multi_yield_ts.contains(&p.raw_timestamp) {
-                        if matched_yield_ts.contains(&p.raw_timestamp) {
-                            report.skipped_reserve_leaks += 1;
-                            continue;
-                        }
-                        // Mesmo sem arquivo prévio (sync puro Pluggy), mantém no máximo 1 rendimento por lote
-                        // na conta corrente e descarta os demais que pertencem aos cofrinhos.
-                        if !pure_pluggy_yield_kept.insert(p.raw_timestamp) {
-                            report.skipped_reserve_leaks += 1;
-                            continue;
-                        }
+                    // Sem arquivo não há como saber qual rendimento do lote é o da conta: guarda todos,
+                    // marcados, e a importação do arquivo descarta os que não casarem.
+                    let unconfirmed_yield = p.is_yield && multi_yield_ts.contains(&p.raw_timestamp);
+                    if unconfirmed_yield && matched_yield_ts.contains(&p.raw_timestamp) {
+                        report.skipped_reserve_leaks += 1;
+                        continue;
                     }
 
                     if p.status == MovementStatus::Posted {
@@ -683,7 +698,11 @@ async fn persist_collected(collected: &[CollectedItem], actor: &str) -> Result<P
                         pluggy_transaction_id: Some(p.external_id.clone()),
                         description_original: &p.raw_desc,
                         description_normalized: &p.desc_norm,
-                        category: p.category.clone(),
+                        category: if unconfirmed_yield {
+                            Some(RESERVE_YIELD_BATCH.to_string())
+                        } else {
+                            p.category.clone()
+                        },
                         installment_number: p.installment_number,
                         installment_total: p.installment_total,
                         is_internal_transfer: p.is_internal,
@@ -897,7 +916,11 @@ async fn upgrade_pending_to_posted(
 
 /// Garante um lançamento idempotente de `Adjustment` (`Saldo inicial`) quando o histórico importado
 /// começa após o início real da conta, fazendo o saldo derivado bater exatamente com a Pluggy.
-async fn reconcile_opening_balance(account: &Account, reported: Decimal, today: Date) -> laravel::Result<()> {
+pub(crate) async fn reconcile_opening_balance(
+    account: &Account,
+    reported: Decimal,
+    today: Date,
+) -> laravel::Result<()> {
     let account_id = account.id;
     let opening_key = dedupe_key_for_account(account_id, "opening_balance");
 

@@ -141,10 +141,14 @@ fn parses_nubank_checking_ofx_with_rdb_reversal_and_ballist_yield_and_true_cp125
     assert_eq!(parsed.account_kind, ParsedAccountKind::Checking);
     assert_eq!(parsed.bank_code.as_deref(), Some("0260"));
     assert_eq!(parsed.account_number.as_deref(), Some("999999-1"));
-    // 5 lançamentos reais (`RENDIMENTO LIQUIDO` do BALLIST vira aviso informativo, sem linha sintética que duplicaria em sobreposição)
-    assert_eq!(parsed.entries.len(), 5);
+    // 5 lançamentos + o rendimento líquido do BALLIST, lançado no fim do período com chave por mês
+    assert_eq!(parsed.entries.len(), 6);
+    let ballist = parsed.entries.last().unwrap();
+    assert_eq!(ballist.amount, dec!(3.00));
+    assert_eq!(ballist.posted_on, NaiveDate::from_ymd_opt(2026, 8, 31).unwrap());
+    assert_eq!(ballist.dedupe_seed, "ofx_yield:2026-08");
     assert!(
-        parsed
+        !parsed
             .warnings
             .iter()
             .any(|w| w.contains("BALLIST") && w.contains("3.00")),
@@ -333,7 +337,8 @@ Parcele a fatura do seu Cartão de Crédito Mercado Pago";
     let parcela = &parsed.entries[3];
     assert_eq!(parcela.installment_number, Some(2));
     assert_eq!(parcela.installment_total, Some(6));
-    assert_eq!(parcela.posted_on, NaiveDate::from_ymd_opt(2026, 8, 2).unwrap());
+    // Parcela 2+ entra na fatura no fechamento (fim de "Consumos de ... a ..."), não na data da compra
+    assert_ne!(parcela.posted_on, NaiveDate::from_ymd_opt(2026, 8, 2).unwrap());
 
     // Também testa o caminho binário `%PDF-` via `detect_and_parse` com um PDF sintético mínimo.
     let pdf_bytes = build_minimal_pdf(&[
@@ -375,10 +380,12 @@ Total R$ 100,00
 Parcele a fatura do seu Cartão de Crédito Mercado Pago";
     let parsed = parse_extracted_text("fatura-cartao-mercado-pago-2026-08.pdf", text).unwrap();
     assert_eq!(parsed.entries.len(), 1);
+    // Data exibida = fechamento da fatura; a compra (ano anterior) fica na chave de dedupe
     assert_eq!(
         parsed.entries[0].posted_on,
-        NaiveDate::from_ymd_opt(2025, 8, 5).unwrap()
+        NaiveDate::from_ymd_opt(2026, 8, 2).unwrap()
     );
+    assert!(parsed.entries[0].dedupe_seed.contains("2025-08-05"));
 
     // "GOOGLE PIXEL" não pode ser classificado como Pix
     let pixel = classify_bank("Compra no débito - GOOGLE PIXEL STORE", dec!(-99.00), None);

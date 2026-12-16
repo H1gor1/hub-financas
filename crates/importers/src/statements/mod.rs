@@ -7,6 +7,9 @@
 //! - CSV conta Mercado Pago (`INITIAL_BALANCE;CREDITS;DEBITS;FINAL_BALANCE` + `RELEASE_DATE;...`);
 //! - PDF fatura cartão Mercado Pago (`Detalhes de consumo` / `Cartão Visa`).
 
+/// Categoria do rendimento líquido que o OFX do Nubank só informa em `<BALLIST>`.
+pub const BALLIST_YIELD_CATEGORY: &str = "ballist_yield";
+
 pub mod classify;
 pub mod inter_csv;
 pub mod mercado_pago_csv;
