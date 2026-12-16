@@ -323,6 +323,64 @@ async fn coingecko_preserves_batch_quotes_when_history_is_rate_limited(app: Appl
     assert!(last_run("sync_coingecko_quotes").await.stats["failed_symbols"]["BTC"].is_string());
 }
 
+#[laravel::test(app = configured)]
+async fn coingecko_quotes_usdg_and_adopts_a_coin_left_without_price_source(app: Application) {
+    app.travel_to(stamp(NOW));
+    let usdg = asset("USDG", AssetClass::Crypto, PriceSource::None, 151).await;
+    let http = client::fake()
+        .with(
+            "coingecko.example/api/v3/simple/price*",
+            json!({"global-dollar":{"brl":5.77,"usd":0.9999}}),
+        )
+        .with(
+            "coingecko.example/api/v3/coins/global-dollar/market_chart*",
+            json!({"prices":[]}),
+        )
+        .prevent_stray_requests();
+
+    app.job(SyncCoinGeckoQuotes).await.assert_succeeded();
+
+    assert!(http.sent()[0].url().contains("ids=global-dollar"));
+    let usdg = Asset::find(usdg.id).await.unwrap().unwrap();
+    assert_eq!(usdg.price_source, PriceSource::Coingecko);
+    assert_eq!(usdg.name, "Global Dollar");
+    let holdings = portfolio::holdings().await.unwrap();
+    assert_eq!(holdings[0].last_price, Some(amount("5.77")));
+    assert_eq!(holdings[0].price_source.as_deref(), Some("coingecko"));
+}
+
+#[laravel::test]
+async fn dollar_stablecoins_fall_back_to_ptax_only_on_days_without_a_crypto_quote(app: Application) {
+    app.travel_to(stamp(NOW));
+    let usdg = asset("USDG", AssetClass::Crypto, PriceSource::Coingecko, 2).await;
+    let other = asset("DOGE", AssetClass::Crypto, PriceSource::Coingecko, 2).await;
+    create!(FxRate {
+        base: "USD",
+        quote: "BRL",
+        source: "ptax",
+        on_date: date(2026, 12, 14),
+        rate: amount("5.2"),
+        fetched_at: stamp(NOW),
+    })
+    .await
+    .unwrap();
+    daily_price(usdg.id, MarketSource::Coingecko, 11, "5.1", "BRL").await;
+
+    let holdings = portfolio::holdings().await.unwrap();
+    let pegged = holdings.iter().find(|holding| holding.asset_id == usdg.id).unwrap();
+    assert_eq!(pegged.last_price, Some(amount("5.2")));
+    assert_eq!(pegged.market_value, Some(amount("10.4")));
+    assert_eq!(pegged.price_source.as_deref(), Some("usd_peg"));
+    let unpegged = holdings.iter().find(|holding| holding.asset_id == other.id).unwrap();
+    assert_eq!(unpegged.last_price, None);
+
+    daily_price(usdg.id, MarketSource::Coingecko, 14, "5.25", "BRL").await;
+    let holdings = portfolio::holdings().await.unwrap();
+    let pegged = holdings.iter().find(|holding| holding.asset_id == usdg.id).unwrap();
+    assert_eq!(pegged.last_price, Some(amount("5.25")));
+    assert_eq!(pegged.price_source.as_deref(), Some("coingecko"));
+}
+
 #[laravel::test(app = unconfigured)]
 async fn missing_provider_credentials_are_logged_without_any_requests(app: Application) {
     let http = client::fake().prevent_stray_requests();
