@@ -60,6 +60,13 @@ jobs:
             - name: Lint workspace
               run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+            - name: Test MCP with PostgreSQL grants
+              env:
+                  MCP_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+              run: |
+                  cargo run --locked -- migrate --force
+                  cargo test --locked -p patrimonio-mcp -- --ignored
+
             - name: Test workspace
               run: cargo test --workspace --locked
 
