@@ -15,6 +15,7 @@ export interface Account {
     currency: string;
     kind: string;
     notes: string | null;
+    origin?: string;
 }
 
 export interface AccountWithBalance extends Account {
@@ -102,17 +103,32 @@ export interface AccountHolding {
 }
 
 /**
- * Saldo exibido por conta: o dinheiro mais o valor de mercado das moedas/ativos dela.
- * Carteira só com cripto (ex.: OKX Pay) passa a ter saldo em vez de "Sem saldo".
+ * Saldo exibido por conta: o dinheiro mais o valor de mercado das moedas da carteira cripto em reais.
+ * Carteira só com cripto (ex.: OKX Pay) passa a ter saldo em vez de "Sem saldo". Corretora fica só
+ * com o dinheiro (ações são investimento, não saldo) e conta em outra moeda não recebe valor em reais.
  */
-export function withHoldings(balances: Record<string, string>, holdings: AccountHolding[]): Record<string, string> {
+export function withHoldings(
+    balances: Record<string, string>,
+    holdings: AccountHolding[],
+    accounts: Account[],
+): Record<string, string> {
+    const wallets = new Set(
+        accounts
+            .filter((account) => account.kind === 'crypto' && account.currency.toUpperCase() === 'BRL')
+            .map((account) => account.id),
+    );
     const merged: Record<string, string> = { ...balances };
     for (const holding of holdings) {
-        if (holding.market_value === null) continue;
+        if (holding.market_value === null || !wallets.has(holding.account_id)) continue;
         const key = String(holding.account_id);
         merged[key] = sumDecimals([merged[key] ?? '0', holding.market_value]);
     }
     return merged;
+}
+
+/** Carteira cripto cujo saldo de moedas o usuário informa (a conta da API da OKX é da sincronização). */
+export function takesReportedCoins(account: Account): boolean {
+    return account.kind === 'crypto' && account.origin !== 'import_okx';
 }
 
 /** Conta onde o saldo de moedas é informado à mão (carteira cripto sem integração). */

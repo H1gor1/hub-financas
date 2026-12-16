@@ -179,4 +179,11 @@ async fn the_okx_api_account_is_left_to_the_sync(app: Application) {
         .await
         .assert_invalid(&["symbol"]);
     assert_eq!(Transaction::query().count().await.unwrap(), 0);
+
+    // A tela usa a origem para não oferecer "Informar saldo atual" nessa conta.
+    via_proxy(app.get("/accounts"))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("accounts.0.origin", "import_okx");
 }

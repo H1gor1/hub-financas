@@ -16,6 +16,7 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import {
     groupAccountsByInstitution,
     summarizeAccounts,
+    takesReportedCoins,
     withHoldings,
     type Account,
     type AccountHolding,
@@ -40,7 +41,7 @@ const props = defineProps<{
     crypto_assets: Asset[];
 }>();
 
-const shownBalances = computed(() => withHoldings(props.balances, props.holdings));
+const shownBalances = computed(() => withHoldings(props.balances, props.holdings, props.accounts));
 const grouped = computed(() => groupAccountsByInstitution(props.institutions, props.accounts, shownBalances.value));
 const summary = computed(() => summarizeAccounts(props.accounts, shownBalances.value));
 const fromStatement = computed(() => new Set(props.statement_accounts));
@@ -50,6 +51,7 @@ function holdingsOf(accountId: number): AccountHolding[] {
 }
 
 function holdingsLine(account: AccountWithBalance): string | null {
+    if (account.kind !== 'crypto') return null;
     const symbols = holdingsOf(account.id).map((holding) => holding.symbol);
     return symbols.length ? symbols.join(' · ') : null;
 }
@@ -438,6 +440,7 @@ function isForeignCurrency(currency: string): boolean {
                                             type="button"
                                             class="flex min-h-12 w-full items-center gap-3 rounded-xl px-1 py-2 text-left transition-[background-color,transform] duration-[160ms] hover:bg-row-hover active:scale-[0.99] motion-reduce:transform-none"
                                             :aria-label="`Informar saldo de ${holding.symbol}`"
+                                            :disabled="!takesReportedCoins(dialog.account)"
                                             @click="openHolding(dialog.account, holding.symbol)"
                                         >
                                             <AssetAvatar
@@ -465,16 +468,22 @@ function isForeignCurrency(currency: string): boolean {
                                         </button>
                                     </li>
                                 </ul>
-                                <button
-                                    type="button"
-                                    class="btn btn-action min-h-11 w-full"
-                                    @click="openHolding(dialog.account)"
-                                >
-                                    Informar saldo atual
-                                </button>
-                                <p class="text-xs leading-relaxed text-secondary">
-                                    Para carteiras sem integração, como a OKX Pay: informe quanto tem de cada moeda. A
-                                    cotação vem do CoinGecko.
+                                <template v-if="takesReportedCoins(dialog.account)">
+                                    <button
+                                        type="button"
+                                        class="btn btn-action min-h-11 w-full"
+                                        @click="openHolding(dialog.account)"
+                                    >
+                                        Informar saldo atual
+                                    </button>
+                                    <p class="text-xs leading-relaxed text-secondary">
+                                        Para carteiras sem integração, como a OKX Pay: informe quanto tem de cada moeda.
+                                        A cotação vem do CoinGecko.
+                                    </p>
+                                </template>
+                                <p v-else class="text-xs leading-relaxed text-secondary">
+                                    As moedas desta conta vêm da sincronização da OKX. Para o OKX Pay, crie uma conta
+                                    cripto à parte e informe o saldo nela.
                                 </p>
                                 <p class="pt-1 text-xs font-medium text-secondary">Dinheiro em reais nesta conta</p>
                             </template>
