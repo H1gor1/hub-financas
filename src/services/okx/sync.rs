@@ -210,20 +210,26 @@ pub async fn run_with_ptax(
     let mut pending_conversion = Vec::new();
     let mut ignored = 0usize;
 
-    for fill in fills {
+    for fill in &fills {
         collect_outcome(
-            candidates_from_fill(account.id, &fill, ptax).await?,
+            candidates_from_fill(account.id, fill, ptax).await?,
             &mut candidates,
             &mut pending_conversion,
             &mut ignored,
         );
     }
 
+    let mut synthetic = Vec::new();
     for trade in &converts_page.items {
         let Some(fill) = fill_from_convert(trade) else {
             ignored += 1;
             continue;
         };
+        if already_executed(&fill, &fills) {
+            ignored += 1;
+            continue;
+        }
+        synthetic.push(fill.clone());
         collect_outcome(
             candidates_from_fill(account.id, &fill, ptax).await?,
             &mut candidates,
@@ -234,6 +240,11 @@ pub async fn run_with_ptax(
 
     let (funding_fills, unpaired) = fills_from_funding_bills(&funding_bills_page.items, converts_available);
     for fill in funding_fills {
+        // A mesma compra pode vir também como execução no trading ou como conversão.
+        if already_executed(&fill, &fills) || already_executed(&fill, &synthetic) {
+            ignored += 1;
+            continue;
+        }
         collect_outcome(
             candidates_from_fill(account.id, &fill, ptax).await?,
             &mut candidates,
@@ -1314,6 +1325,30 @@ fn fills_from_funding_bills(bills: &[FundingBill], converts_available: bool) -> 
         });
     }
     (fills, unpaired)
+}
+
+/// Uma execução sintética (conversão ou compra na funding) que já veio por outra fonte: mesmo
+/// ativo, lado e quantidade (numa execução ou na soma das parciais) em até 2 minutos.
+fn already_executed(candidate: &Fill, known: &[Fill]) -> bool {
+    const WINDOW_MS: i64 = 120_000;
+    let base = |fill: &Fill| split_spot_pair(&fill.inst_id).map(|(base, _)| base);
+    let (Some(ccy), Some(size), Some(ts)) = (
+        base(candidate),
+        parse_decimal(&candidate.fill_sz),
+        fill_timestamp_ms(candidate),
+    ) else {
+        return false;
+    };
+    let nearby: Vec<Decimal> = known
+        .iter()
+        .filter(|fill| {
+            base(fill).as_deref() == Some(ccy.as_str())
+                && fill.side.trim().eq_ignore_ascii_case(candidate.side.trim())
+                && fill_timestamp_ms(fill).is_some_and(|other| (other - ts).abs() <= WINDOW_MS)
+        })
+        .filter_map(|fill| parse_decimal(&fill.fill_sz))
+        .collect();
+    nearby.contains(&size) || (!nearby.is_empty() && nearby.iter().copied().sum::<Decimal>() == size)
 }
 
 /// O mesmo PIX pode aparecer também no histórico de depósitos da conta funding.

@@ -1427,3 +1427,82 @@ async fn okx_sync_job_asks_for_crypto_quotes_right_after(app: Application) {
     app.job(SyncOkx::default()).await.assert_succeeded();
     queue.assert_pushed_times::<app::jobs::SyncCoinGeckoQuotes>(1);
 }
+
+#[laravel::test(app = app_with_okx)]
+async fn funding_and_convert_copies_of_a_trading_fill_are_not_imported_twice(app: Application) {
+    let _http = client::fake()
+        .with(
+            "okx.test/api/v5/account/config*",
+            okx_ok(json!([{ "uid": "123456", "perm": "read_only", "acctLv": "2" }])),
+        )
+        .with(
+            "okx.test/api/v5/trade/fills-history*",
+            okx_ok(json!([
+                { "instType": "SPOT", "instId": "BTC-BRL", "tradeId": "tr-1", "billId": "b-1", "side": "buy",
+                  "fillPx": "500000", "fillSz": "0.0001", "fee": "0", "feeCcy": "BRL",
+                  "fillTime": "1796126400000", "ts": "1796126400000" },
+                { "instType": "SPOT", "instId": "BTC-BRL", "tradeId": "tr-2", "billId": "b-2", "side": "buy",
+                  "fillPx": "500000", "fillSz": "0.0001", "fee": "0", "feeCcy": "BRL",
+                  "fillTime": "1796126401000", "ts": "1796126401000" }
+            ])),
+        )
+        .with("okx.test/api/v5/asset/deposit-history*", okx_ok(json!([])))
+        .with("okx.test/api/v5/asset/withdrawal-history*", okx_ok(json!([])))
+        .with("okx.test/api/v5/account/bills-archive*", okx_ok(json!([])))
+        .with("okx.test/api/v5/account/bills*", okx_ok(json!([])))
+        // A mesma compra (duas parciais no trading) refletida na funding e no histórico de conversões.
+        .with(
+            "okx.test/api/v5/asset/bills-history*",
+            okx_ok(json!([
+                { "billId": "fb-1", "ccy": "BRL", "balChg": "-100", "type": "200", "ts": "1796126430000" },
+                { "billId": "fb-2", "ccy": "BTC", "balChg": "0.0002", "type": "200", "ts": "1796126430000" }
+            ])),
+        )
+        .with(
+            "okx.test/api/v5/asset/convert/history*",
+            okx_ok(json!([{
+                "tradeId": "cv-1", "instId": "BTC-BRL", "side": "buy", "fillPx": "500000",
+                "fillBaseSz": "0.0001", "fillQuoteSz": "50", "state": "fullyFilled", "ts": "1796126400500"
+            }])),
+        )
+        .with(
+            "okx.test/api/v5/fiat/deposit-order-history*",
+            okx_ok(
+                json!([{ "ordId": "pix-1", "ccy": "BRL", "amt": "100.548", "fee": "0", "state": "completed",
+                            "cTime": "1796122800000" }]),
+            ),
+        )
+        .with("okx.test/api/v5/fiat/withdrawal-order-history*", okx_ok(json!([])))
+        .with(
+            "okx.test/api/v5/account/balance*",
+            okx_ok(json!([{ "details": [{ "ccy": "BTC", "eq": "0.0002" }, { "ccy": "BRL", "eq": "0.548" }] }])),
+        )
+        .with("okx.test/api/v5/asset/balances*", okx_ok(json!([])))
+        .with("okx.test/api/v5/finance/savings/balance*", okx_ok(json!([])))
+        .with(
+            "okx.test/api/v5/asset/asset-valuation*",
+            okx_ok(json!([{ "totalBal": "20", "ts": "1796223600000" }])),
+        )
+        .with("okx.test/api/v5/account/positions*", okx_ok(json!([])))
+        .prevent_stray_requests();
+
+    let ptax = FixedPtaxProvider { rate: Some(dec!(5.5)) };
+    let report = sync::run_with_ptax(&okx_config(&app), None, "higor", &ptax)
+        .await
+        .unwrap();
+
+    // PIX + duas execuções com a contrapartida BRL de cada; nada da funding nem da conversão.
+    assert_eq!(report.inserted, 5, "{report:?}");
+    assert!(report.aligned.is_empty(), "{:?}", report.aligned);
+    assert_eq!(
+        report.reconciliation.divergences_count, 0,
+        "{:?}",
+        report.reconciliation
+    );
+    let buys = Transaction::query()
+        .filter(Transaction::kind.eq(TransactionKind::Buy))
+        .get()
+        .await
+        .unwrap();
+    assert_eq!(buys.len(), 2);
+}
