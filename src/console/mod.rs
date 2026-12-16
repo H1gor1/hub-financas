@@ -3,7 +3,9 @@ pub mod statements;
 
 use laravel::schedule::{self, Schedule};
 
-use crate::jobs::{SyncBrapiQuotes, SyncCoinGeckoLogos, SyncCoinGeckoQuotes, SyncOkx, SyncPluggy, SyncPtaxRates};
+use crate::jobs::{
+    SyncBrapiQuotes, SyncCoinGeckoLogos, SyncCoinGeckoQuotes, SyncNews, SyncOkx, SyncPluggy, SyncPtaxRates,
+};
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
@@ -39,6 +41,12 @@ fn schedule(schedule: &mut Schedule) {
     schedule
         .job(SyncPluggy::default())
         .daily_at("11:45")
+        .without_overlapping()
+        .on_one_runner();
+    // Notícias às 07:00 e às 18:00 de São Paulo (10:00 e 21:00 UTC): poucas buscas por dia.
+    schedule
+        .job(SyncNews)
+        .cron("0 10,21 * * *")
         .without_overlapping()
         .on_one_runner();
 }

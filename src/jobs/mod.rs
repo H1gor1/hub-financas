@@ -2,9 +2,11 @@
 
 mod fetch_asset_logo;
 pub mod recalculate_positions;
+mod sync_news;
 mod sync_quotes;
 
 pub use fetch_asset_logo::{FetchAssetLogo, SyncCoinGeckoLogos};
+pub use sync_news::SyncNews;
 pub use sync_quotes::{SyncBrapiQuotes, SyncCoinGeckoQuotes, SyncPtaxRates};
 pub mod sync_okx;
 pub mod sync_pluggy;

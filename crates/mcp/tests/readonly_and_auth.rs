@@ -105,6 +105,8 @@ async fn valid_bearer_lists_and_calls_portfolio_tools() {
     INSERT INTO positions_daily(asset_id,account_id,on_date,quantity,total_cost,avg_price) VALUES
     (61,72,'2025-01-01',1,5,5);
     INSERT INTO prices(asset_id,on_date,close,currency,source,fetched_at) VALUES(61,'2025-01-02',7,'BRL','manual',now());
+    INSERT INTO news_items(asset_id,kind,title,url,summary,content_hash) VALUES
+    (61,'search','Comunicado ABC3','https://news.example/abc3','Trecho','h1'),(62,'search','Outro','https://news.example/xyz','','h2');
     INSERT INTO transactions(account_id,trade_date,kind,gross_amount) VALUES
     (71,'2025-01-01','contribution',10),(71,'2025-02-01','withdrawal',4),
     (72,'2025-01-01','contribution',100);
@@ -121,7 +123,7 @@ async fn valid_bearer_lists_and_calls_portfolio_tools() {
         StatusCode::FORBIDDEN
     );
     let listed = rpc(&app, "tools/list", json!({})).await;
-    assert_eq!(listed["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(listed["tools"].as_array().unwrap().len(), 7);
     for (name, args) in [
         ("portfolio_summary", json!({})),
         ("portfolio_holdings", json!({})),
@@ -131,6 +133,7 @@ async fn valid_bearer_lists_and_calls_portfolio_tools() {
         ),
         ("recent_quotes", json!({})),
         ("asset_detail", json!({"symbol":"abc3"})),
+        ("recent_news", json!({"symbol":"abc3"})),
         ("system_status", json!({})),
     ] {
         let result = rpc(&app, "tools/call", json!({"name":name,"arguments":args})).await;
@@ -145,7 +148,11 @@ async fn valid_bearer_lists_and_calls_portfolio_tools() {
             }
             "recent_transactions" => assert_eq!(data.as_array().unwrap().len(), 1),
             "recent_quotes" => assert_eq!(data[0]["symbol"], "ABC3"),
-            "asset_detail" => assert_eq!(data["prices"][0]["brl"].as_f64(), Some(7.0)),
+            "asset_detail" => {
+                assert_eq!(data["prices"][0]["brl"].as_f64(), Some(7.0));
+                assert_eq!(data["news"][0]["title"], "Comunicado ABC3");
+            }
+            "recent_news" => assert_eq!(data.as_array().unwrap().len(), 1),
             "portfolio_holdings" => assert_eq!(data.as_array().unwrap().len(), 2),
             _ => assert!(data["jobs"].is_array()),
         }

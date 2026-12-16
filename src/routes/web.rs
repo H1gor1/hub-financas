@@ -2,9 +2,9 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     account_balances, account_holdings, account_net_worth, accounts, asset_logos, assets, bank_movements,
-    connection_syncs, connections, imports, institutions, meal_card_entries, meal_cards, okx, okx_syncs, overview,
-    portfolio, portfolio_exports, portfolio_status, quotes, statement_import_confirmations, statement_imports,
-    statement_transfers, statements, transactions,
+    connection_syncs, connections, imports, institutions, meal_card_entries, meal_cards, news, news_refreshes,
+    news_sources, okx, okx_syncs, overview, portfolio, portfolio_exports, portfolio_status, quotes,
+    statement_import_confirmations, statement_imports, statement_transfers, statements, status, transactions,
 };
 
 pub fn routes(route: &mut Router) {
@@ -68,6 +68,13 @@ pub fn routes(route: &mut Router) {
     route.patch("/statements/movements/{bank_movement}", bank_movements::update);
     route.delete("/statements/movements/{bank_movement}", bank_movements::destroy);
     route.post("/statements/transfers/pair", statement_transfers::store);
+
+    route.get("/news", news::index);
+    route.post("/news/refresh", news_refreshes::store);
+    route.post("/news/sources", news_sources::store);
+    route.delete("/news/sources/{news_source}", news_sources::destroy);
+
+    route.get("/status", status::index);
 
     route.get("/integrations/okx", okx::index);
     route.post("/integrations/okx", okx_syncs::store_json);
