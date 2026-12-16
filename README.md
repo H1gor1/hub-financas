@@ -303,6 +303,8 @@ worker (rede patrimonio-egress) ──► VM wg0 10.77.0.1 ══ UDP 51820 ═�
 
 No notebook nada é instalado no sistema: o WireGuard roda no container `wg` (imagem `procustodibus/wireguard`, só `NET_ADMIN`, sem `privileged`), que usa o módulo `wireguard` do kernel Debian (carregado sozinho ao criar a interface). O `api` do Firecrawl usa o netns desse container (`network_mode: service:wg`). Os arquivos-modelo estão em [`deploy/wireguard/`](deploy/wireguard) e [`deploy/notebook/`](deploy/notebook).
 
+O `playwright-service` compartilha o netns de `playwright-netns`, que aplica o mesmo bloqueio de saída do `wg` com `NET_ADMIN`. Os dois aplicativos iniciam após a instalação das regras. Conexões novas para redes privadas, CGNAT e link-local são rejeitadas. O firewall libera o DNS do Docker e as portas locais dos processos, inclusive a faixa efêmera no loopback IPv4 que o Playwright usa para seu proxy interno. Na bridge `172.30.77.0/24`, só a API pode iniciar conexões com Playwright, Postgres, RabbitMQ, Redis e SearXNG, nos IPs e portas definidos em `egress.sh`. A VM pode iniciar conexões pela `wg0` e receber as respostas. A raspagem continua com saída pública IPv4. IPv6 fica restrito às portas locais dos processos.
+
 ### 1. VM Oracle
 
 ```bash
@@ -331,7 +333,8 @@ Sem `sudo`: basta o usuário estar no grupo `docker`.
 ```bash
 mkdir -p ~/patrimonio-notebook/wireguard ~/patrimonio-notebook/searxng
 cd ~/patrimonio-notebook
-# do repositório: docker-compose.yml, .env.example, searxng/settings.yml.example, wireguard/wg0.conf.example
+# do repositório: docker-compose.yml, egress.sh, wait-for-egress.js,
+# .env.example, searxng/settings.yml.example, wireguard/wg0.conf.example
 cp searxng/settings.yml.example searxng/settings.yml
 cp wireguard/wg0.conf.example wireguard/wg0.conf && chmod 600 wireguard/wg0.conf
 cp .env.example .env && chmod 600 .env      # troque os três valores por aleatórios
@@ -351,7 +354,9 @@ docker compose up -d
 docker compose ps             # todos "healthy" em uns 2 minutos
 ```
 
-As imagens vêm prontas do GHCR/Docker Hub com tag e digest fixos (nada é compilado no notebook). Os limites de memória somam 3.712 MiB e a concorrência fica em 1 worker da fila e 2 páginas do navegador. Todos os serviços usam `restart: unless-stopped` e o serviço `docker` está habilitado no boot, então tudo volta sozinho depois de uma queda de energia; o túnel é refeito pelo `PersistentKeepalive` quando o Wi-Fi conectar.
+Ao atualizar um stack criado antes do filtro de saída, rode `docker compose down` sem `-v` antes de trocar os arquivos, para recriar a bridge com a nova sub-rede e preservar os volumes. Para aplicar edições posteriores em `egress.sh`, rode `docker compose up -d --force-recreate wg api playwright-netns playwright-service`.
+
+As imagens vêm prontas do GHCR/Docker Hub com tag e digest fixos (nada é compilado no notebook). Os limites de memória somam 3.728 MiB e a concorrência fica em 1 worker da fila e 2 páginas do navegador. Todos os serviços usam `restart: unless-stopped` e o serviço `docker` está habilitado no boot. O túnel é refeito pelo `PersistentKeepalive` quando o Wi-Fi conectar.
 
 ### 3. Conferir
 
@@ -377,9 +382,27 @@ docker compose exec wg nc -z -w 4 10.77.0.1 22 || echo 'notebook não abre conex
 docker stats --no-stream
 ```
 
+Dentro dos dois aplicativos, este teste deve mostrar `BLOQUEADO` para os três destinos internos e `200` para o destino público:
+
+```bash
+for service in api playwright-service; do
+    docker compose exec -T "$service" node -e '
+        (async () => {
+            for (const url of ["http://192.168.100.1", "http://169.254.169.254", "http://10.77.0.1:8090", "https://example.com"]) {
+                const expected = url.startsWith("https:") ? 200 : "BLOQUEADO";
+                const result = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(5000) })
+                    .then(response => response.status, () => "BLOQUEADO");
+                console.log(url, result);
+                if (result !== expected) process.exitCode = 1;
+            }
+        })();
+    ' || exit
+done
+```
+
 ### Quando algo der errado
 
-- **`api` "unhealthy" depois de reiniciar só o `wg`** (por exemplo `docker restart patrimonio-notebook-wg-1`): o `api` ficou preso no netns antigo. Rode `docker compose up -d --force-recreate api`. Pelo `docker compose`, o `api` é reiniciado junto automaticamente (`depends_on.restart`).
+- **Aplicativo fica "unhealthy" após reiniciar apenas o dono do netns** (por exemplo, `docker restart patrimonio-notebook-wg-1`): o aplicativo pode ter ficado no netns antigo. Rode `docker compose up -d --force-recreate wg api` ou `docker compose up -d --force-recreate playwright-netns playwright-service`, conforme o serviço afetado. Consulte `docker compose logs wg playwright-netns` se as regras não carregarem.
 - **Sem handshake:** confira a regra UDP `51820` na Security List da OCI, `sudo firewall-cmd --zone=public --list-ports` na VM e `docker compose logs wg` no notebook.
 - **Tailscale do notebook:** só desligue depois de confirmar o `ping -c 3 10.77.0.2` e o `curl` acima a partir da VM.
 
