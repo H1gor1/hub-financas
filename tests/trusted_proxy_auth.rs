@@ -97,3 +97,34 @@ async fn authenticated_caddy_request_keeps_client_ip_and_https(app: Application)
         "203.0.113.7 https://patrimonio.example.test/proxy-info"
     );
 }
+
+fn with_portal() -> Application {
+    app::testing::configure()
+        .with_env("AUTH_PORTAL_URL", "https://auth.example.test/")
+        .create()
+}
+
+#[laravel::test(app = with_portal)]
+async fn pages_share_the_authenticated_user_and_the_auth_portal(app: Application) {
+    via_proxy(app.get("/"))
+        .header("Remote-Name", "Higor Lino")
+        .header("Remote-Email", "higor@example.test")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("user.login", ALLOWED_USER)
+        .equals("user.name", "Higor Lino")
+        .equals("user.email", "higor@example.test")
+        .equals("auth_portal", "https://auth.example.test");
+}
+
+#[laravel::test]
+async fn without_name_headers_the_login_is_the_display_name(app: Application) {
+    via_proxy(app.get("/"))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("user.name", ALLOWED_USER)
+        .equals("user.email", json!(null))
+        .equals("auth_portal", json!(null));
+}
