@@ -15,7 +15,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             .portal_url
             .clone()
             .map(|url| url.trim().trim_end_matches('/').to_owned())
-            .filter(|url| !url.is_empty());
+            .filter(|url| url.starts_with("https://") || url.starts_with("http://"));
         Ok(props! {
             name => laravel::config().app.name.clone(),
             status => request.session().ok().and_then(|session| session.get::<String>("status")),

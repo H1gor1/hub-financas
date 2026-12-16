@@ -128,3 +128,18 @@ async fn without_name_headers_the_login_is_the_display_name(app: Application) {
         .equals("user.email", json!(null))
         .equals("auth_portal", json!(null));
 }
+
+fn with_portal_without_scheme() -> Application {
+    app::testing::configure()
+        .with_env("AUTH_PORTAL_URL", "auth.example.test")
+        .create()
+}
+
+#[laravel::test(app = with_portal_without_scheme)]
+async fn a_portal_without_scheme_is_not_turned_into_a_relative_link(app: Application) {
+    via_proxy(app.get("/"))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("auth_portal", json!(null));
+}
