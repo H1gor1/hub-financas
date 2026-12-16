@@ -13,7 +13,7 @@ COPY Cargo.toml Cargo.lock build.rs ./
 COPY crates/ crates/
 COPY database/ database/
 COPY src/ src/
-RUN cargo build --release --locked --bin patrimonio
+RUN cargo build --release --locked -p patrimonio -p patrimonio-mcp --bins
 
 FROM docker.io/library/debian:trixie-slim
 RUN apt-get update \
@@ -24,6 +24,7 @@ RUN apt-get update \
     && install -d -o 10001 -g 10001 /app/storage
 WORKDIR /app
 COPY --from=rust-build /build/target/release/patrimonio /usr/local/bin/patrimonio
+COPY --from=rust-build /build/target/release/patrimonio-mcp /usr/local/bin/patrimonio-mcp
 COPY --from=assets /build/public/ public/
 COPY resources/views/ resources/views/
 

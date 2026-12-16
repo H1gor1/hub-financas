@@ -1,0 +1,27 @@
+[Unit]
+Description=Consultas MCP do Patrimônio
+Requires=patrimonio-db.service
+After=patrimonio-db.service
+
+[Container]
+Image=localhost/patrimonio:release
+Pull=never
+ContainerName=patrimonio-mcp
+Entrypoint=/usr/local/bin/patrimonio-mcp
+Network=patrimonio-internal.network
+Environment=MCP_HOST=0.0.0.0
+Secret=patrimonio-mcp-token,type=env,target=MCP_BEARER_TOKEN
+Secret=patrimonio-database-ro-url,type=env,target=DATABASE_RO_URL
+PublishPort=127.0.0.1:8091:8091
+HealthCmd=none
+ReadOnly=true
+PodmanArgs=--memory=96m
+
+[Service]
+MemoryMax=96M
+CPUQuota=25%
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

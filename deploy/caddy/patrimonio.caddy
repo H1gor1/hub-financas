@@ -7,6 +7,20 @@ patrimonio.higorlino.dev {
 		request_header -Remote-*
 		request_header -X-Proxy-Secret
 
+		# MCP opcional. Descomente o bloco após instalar o módulo rate_limit e provisionar os secrets.
+		# route /mcp* {
+		# 	rate_limit {
+		# 		zone patrimonio_mcp {
+		# 			key {remote_host}
+		# 			events 60
+		# 			window 1m
+		# 		}
+		# 	}
+		# 	reverse_proxy 127.0.0.1:8091 {
+		# 		header_up -Cookie
+		# 	}
+		# }
+
 		forward_auth 127.0.0.1:9091 {
 			uri /api/authz/forward-auth
 			copy_headers Remote-User Remote-Groups Remote-Email Remote-Name

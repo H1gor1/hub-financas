@@ -1,8 +1,8 @@
 # A raiz é ao mesmo tempo o app web (pacote `patrimonio`) e o workspace.
-# Os crates em `crates/` são Rust puro (sem framework) e são testados sem banco.
+# O MCP é um serviço separado com testes de integração no PostgreSQL.
 [workspace]
 resolver = "3"
-members = [".", "crates/domain", "crates/importers", "crates/providers"]
+members = [".", "crates/domain", "crates/importers", "crates/providers", "crates/mcp"]
 
 [workspace.package]
 edition = "2024"

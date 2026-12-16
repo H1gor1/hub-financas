@@ -159,7 +159,7 @@ Em instalação existente, execute `systemctl --user daemon-reload` e reinicie `
 Os volumes do PostgreSQL, Redis e storage são persistentes. Os serviços web, worker e agendador compartilham o volume de storage com rotulagem SELinux `:z`. O banco e o Redis só se conectam à rede interna. O PostgreSQL inicializa a role proprietária `patrimonio_app` no primeiro boot de um volume vazio.
 
 ```sh
-install -m 644 deploy/quadlet/* ~/.config/containers/systemd/
+find deploy/quadlet -type f ! -name patrimonio-mcp.container -exec install -m 644 {} ~/.config/containers/systemd/ \;
 install -m 644 deploy/postgres/{postgresql.conf,init-app.sql} ~/.config/patrimonio/
 systemctl --user daemon-reload
 systemctl --user start patrimonio-db.service patrimonio-redis.service
@@ -274,3 +274,51 @@ Para restaurar em produção, pare web, worker e agendador e restaure em um banc
 4. Só após a migração bem-sucedida, execute `podman tag "$image" localhost/patrimonio:release`. Inicie as três unidades do app e confira o healthcheck e o acesso por HTTPS.
 
 Se precisar voltar ao binário anterior e o esquema ainda for compatível, pare as três unidades do app, aplique a tag local à imagem do SHA anterior e inicie as unidades. Se o esquema mudou de forma incompatível, use o backup pré-migração e restaure em um banco vazio antes de subir o binário anterior. Se precisar desativar o deploy, retire apenas o bloco do Patrimônio do Caddy, valide e recarregue. Pare e retire os cinco Quadlets do app, banco e Redis do diretório do systemd de usuário e rode `daemon-reload`. Preserve os volumes para recuperação e mantenha o Authelia caso atenda outros sites.
+
+## MCP opcional para consultas privadas
+
+O binário `patrimonio-mcp` vem na mesma imagem do app. O [SDK rmcp](https://docs.rs/rmcp/3.15.0/rmcp/) serve [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) em `/mcp`. O token dá acesso à carteira inteira. Use apenas em clientes confiáveis, com HTTPS. Não há ordens, alterações ou recomendações de investimento.
+
+1. Depois de migrar o banco, crie a role uma única vez. Gere uma senha hexadecimal aleatória de 32 bytes em um gerenciador de senhas. Informe-a no comando interativo do psql e repita-a no prompt do Bash. O script exige privilégios administrativos e falha se a role já existir.
+
+```bash
+podman exec -i patrimonio-db psql -X -U postgres -d patrimonio -1 -v ON_ERROR_STOP=1 -f - < deploy/postgres/init-ro.sql
+podman exec -it patrimonio-db psql -X -U postgres -d patrimonio -c '\password patrimonio_ro'
+read -rsp 'Senha hexadecimal de patrimonio_ro: ' ro_password
+printf 'postgres://patrimonio_ro:%s@patrimonio-db:5432/patrimonio' "$ro_password" |
+    podman secret create patrimonio-database-ro-url -
+unset ro_password
+```
+
+2. Gere outro valor independente de 32 bytes para o Bearer e salve-o no gerenciador. Use o mesmo valor no cliente e no prompt abaixo. O Quadlet recebe somente esses dois secrets. O serviço usa a rede interna, 96 MiB e 25% de uma CPU.
+
+```bash
+read -rsp 'Token hexadecimal do MCP: ' mcp_token
+printf '%s' "$mcp_token" | podman secret create patrimonio-mcp-token -
+unset mcp_token
+install -m 644 deploy/quadlet/patrimonio-mcp.container ~/.config/containers/systemd/
+systemctl --user daemon-reload
+systemctl --user start patrimonio-mcp.service
+systemctl --user status patrimonio-mcp.service
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8091/mcp
+```
+
+3. Confirme o `401` local. No **Caddy existente**, verifique `caddy list-modules | grep http.handlers.rate_limit`. Se necessário, inclua [mholt/caddy-ratelimit](https://github.com/mholt/caddy-ratelimit) na build do mesmo Caddy antes de habilitar a rota. Descomente o bloco `route /mcp*` de `deploy/caddy/patrimonio.caddy` no site ativo, dentro de `route` antes de `forward_auth`. Ele limita a 60 requisições por IP por minuto, preserva o Bearer e encaminha para `127.0.0.1:8091` sem Authelia. As demais rotas continuam com Authelia.
+
+```sh
+sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemctl reload caddy
+curl -sS -o /dev/null -w '%{http_code}\n' https://patrimonio.higorlino.dev/mcp
+```
+
+4. Confirme o `401` externo. Configure o cliente MCP com transporte HTTP, URL `https://patrimonio.higorlino.dev/mcp` e cabeçalho `Authorization: Bearer <token>` vindo de um segredo local. Verifique `tools/list` e chame `portfolio_summary`. Para rotacionar o token, recrie o secret com `podman secret create --replace`, reinicie `patrimonio-mcp.service` e atualize o cliente. Reinicie também essa unidade ao atualizar a imagem.
+
+| Ferramenta | Consulta |
+| --- | --- |
+| `portfolio_summary` | Total em reais, investimentos por classe, caixa por conta, custo e resultado. Ativos sem cotação ficam separados. |
+| `portfolio_holdings` | Posições consolidadas com custódia por conta, PM e preço mais recente. |
+| `recent_transactions` | Filtros opcionais `from` e `to` inclusivos (AAAA-MM-DD), `account` (ID), `symbol`, `limit` (1–100) e `offset`. |
+| `recent_quotes` | Cotações em reais com fonte e data, filtros opcionais `symbol` e `limit` (1–100). |
+| `asset_detail` | Histórico e lançamentos do `symbol`. Notícias retornam `null` enquanto faltar a tabela compatível ou a permissão de leitura. Se a tabela chegar depois, execute `GRANT SELECT ON public.news_items TO patrimonio_ro` como proprietário. |
+| `system_status` | Última execução por job e cota por provedor. |
+
+Para os testes de integração, use um cluster PostgreSQL descartável sem a role, com `DATABASE_URL` de administrador apontando para um banco vazio. Rode `cargo run -- migrate` e `MCP_TEST_DATABASE_URL="$DATABASE_URL" cargo test -p patrimonio-mcp -- --include-ignored`. A CI executa esses testes separadamente. As fixtures e a criação da role ficam em transações revertidas ao desconectar.
