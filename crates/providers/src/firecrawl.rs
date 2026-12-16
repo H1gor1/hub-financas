@@ -438,7 +438,7 @@ pub fn robots_allows(robots: &str, agent: &str, path: &str) -> bool {
             .flat_map(|(_, rules)| rules.iter())
             .collect::<Vec<_>>()
     };
-    let mut rules = pick(&|name| name != "*" && agent.contains(name));
+    let mut rules = pick(&|name| name == agent);
     if rules.is_empty() {
         rules = pick(&|name| name == "*");
     }

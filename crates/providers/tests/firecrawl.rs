@@ -132,6 +132,8 @@ fn robots_rules_follow_longest_match_and_agent_group() {
     assert!(!robots_allows(robots, "outro", "/ri/x"));
     assert!(robots_allows(robots, "outro", "/noticias/2026/a.html"));
     assert!(robots_allows("User-agent: *\nDisallow:\n", "outro", "/x"));
+    // Grupo de outro robô cujo nome é pedaço do nosso não vale para nós.
+    assert!(!robots_allows("User-agent: *\nDisallow: /\n\nUser-agent: fire\nAllow: /\n", "firecrawl", "/x"));
 }
 
 #[test]
