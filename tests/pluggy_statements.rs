@@ -1302,3 +1302,55 @@ async fn meu_pluggy_items_use_the_real_bank_and_readable_names(app: Application)
         "nenhuma instituição \"MeuPluggy\" nova"
     );
 }
+
+#[laravel::test]
+async fn sync_keeps_an_account_outside_the_net_worth(app: Application) {
+    use app::models::{Account, PluggyItem};
+    use laravel::model::create;
+
+    for id in ["item-inter", "item-nu", "item-mp"] {
+        create!(PluggyItem {
+            item_id: id,
+            institution: "MeuPluggy",
+            status: "UPDATED"
+        })
+        .await
+        .unwrap();
+    }
+    let snapshots: Vec<providers::pluggy::Snapshot> = serde_json::from_value(meu_pluggy_snapshot()).unwrap();
+    let caixinhas = || async {
+        Account::query()
+            .filter(Account::name.eq("Caixinhas Nubank") & Account::deleted_at.is_null())
+            .first()
+            .await
+            .unwrap()
+            .expect("caixinhas sincronizadas")
+    };
+
+    app::services::pluggy::sync::run_from_snapshots(&snapshots, "test")
+        .await
+        .unwrap();
+    let before = caixinhas().await;
+    via_proxy(app.put(format!("/accounts/{}/net-worth", before.id)))
+        .json(json!({ "excluded_from_net_worth": true }))
+        .await
+        .assert_redirect();
+
+    app::services::pluggy::sync::run_from_snapshots(&snapshots, "test")
+        .await
+        .unwrap();
+    let after = caixinhas().await;
+    assert_eq!(after.id, before.id);
+    assert!(
+        after.excluded_from_net_worth,
+        "a sincronização não pode devolver a conta ao patrimônio"
+    );
+    assert!(!after.manually_edited);
+    assert_eq!(after.pluggy_account_id, before.pluggy_account_id);
+
+    via_proxy(app.get("/"))
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("set_aside", "1000");
+}

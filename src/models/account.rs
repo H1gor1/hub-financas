@@ -34,6 +34,9 @@ pub struct Account {
     pub due_day: Option<i16>,
     pub credit_limit: Option<Decimal>,
     pub notes: Option<String>,
+    /// Fica visível, mas fora do patrimônio total, do histórico e do MCP.
+    #[default]
+    pub excluded_from_net_worth: bool,
     #[default]
     pub origin: Origin,
     #[default]

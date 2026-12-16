@@ -7,8 +7,10 @@ pub async fn index() -> laravel::Result<Page> {
     let summary = portfolio::summarize(&holdings);
     let (accounts, assets) = overview::choices().await?;
     let balances = overview::cash(&accounts).await?;
-    let total = (summary.market_value.clone() + balances.net()).normalized();
-    let invested = summary.market_value.normalized();
+    let excluded_investments = overview::excluded_investments().await?;
+    let invested = (summary.market_value.clone() - excluded_investments.clone()).normalized();
+    let total = (invested.clone() + balances.net()).normalized();
+    let set_aside = (balances.set_aside.clone() + excluded_investments).normalized();
     let cash = balances.accounts;
     let card_debt = balances.cards;
     holdings.sort_by(|a, b| b.market_value.cmp(&a.market_value));
@@ -20,7 +22,7 @@ pub async fn index() -> laravel::Result<Page> {
     Ok(inertia::render(
         "Overview",
         props! {
-            total, invested, cash, card_debt, holdings, transactions, accounts, assets, today,
+            total, invested, cash, card_debt, set_aside, holdings, transactions, accounts, assets, today,
             history => history.points, prices => history.prices,
             unpriced_cost => summary.unpriced_cost
         },

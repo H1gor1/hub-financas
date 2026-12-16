@@ -24,6 +24,10 @@ curl --fail --silent --show-error \
     http://localhost:8090/portfolio
 ```
 
+## Conta fora do patrimônio
+
+Para dinheiro que fica numa conta sua mas é de outra pessoa (ex.: uma caixinha), abra a conta na página **Contas** e desligue **Contar no patrimônio**. Ela continua visível, com o selo "Fora do patrimônio", mas sai do patrimônio total, do gráfico de evolução (inclusive o passado) e do `portfolio_summary` do MCP; a Visão geral mostra o valor à parte como "Guardado para terceiros". A sincronização do Pluggy não desfaz a escolha. Detalhes em `docs/decisions.md`.
+
 ## Deploy no Oracle Cloud Always Free
 
 ### 1. VM, rede e Podman rootless
