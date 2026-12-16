@@ -1,3 +1,4 @@
+use laravel::http::HeaderMap;
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 use serde_json::json;
@@ -32,10 +33,36 @@ impl inertia::Middleware for HandleInertiaRequests {
 /// `Remote-Email`); sem eles, vale o login.
 fn user(request: &Request) -> Option<serde_json::Value> {
     let Actor(login) = request.extension::<Actor>()?;
-    let header = |name| request.header(name).map(str::trim).filter(|value| !value.is_empty());
+    let headers = request.headers();
     Some(json!({
         "login": login,
-        "name": header("remote-name").unwrap_or(login),
-        "email": header("remote-email"),
+        "name": display_header(headers, "remote-name").unwrap_or(login),
+        "email": display_header(headers, "remote-email"),
     }))
+}
+
+/// O Authelia manda o nome em UTF-8 cru ("João"); `Request::header` só aceita ASCII e o descartaria.
+fn display_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let value = std::str::from_utf8(headers.get(name)?.as_bytes()).ok()?.trim();
+    (!value.is_empty()).then_some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::http::{HeaderMap, HeaderValue};
+
+    use super::display_header;
+
+    #[test]
+    fn accented_names_from_the_proxy_are_kept() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "remote-name",
+            HeaderValue::from_bytes(" João Conceição ".as_bytes()).unwrap(),
+        );
+        headers.insert("remote-email", HeaderValue::from_bytes(&[0xff, 0xfe]).unwrap());
+        assert_eq!(display_header(&headers, "remote-name"), Some("João Conceição"));
+        assert_eq!(display_header(&headers, "remote-email"), None);
+        assert_eq!(display_header(&headers, "remote-user"), None);
+    }
 }
