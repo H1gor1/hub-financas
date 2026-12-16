@@ -1576,3 +1576,67 @@ async fn history_that_arrives_after_the_automatic_adjustment_on_the_same_day_is_
         second.reconciliation
     );
 }
+
+#[laravel::test(app = app_with_okx)]
+async fn pix_withdrawal_listed_in_both_histories_is_imported_once(app: Application) {
+    let _http = client::fake()
+        .with(
+            "okx.test/api/v5/account/config*",
+            okx_ok(json!([{ "uid": "123456", "perm": "read_only", "acctLv": "2" }])),
+        )
+        .with("okx.test/api/v5/trade/fills-history*", okx_ok(json!([])))
+        .with(
+            "okx.test/api/v5/asset/deposit-history*",
+            okx_ok(json!([{ "depId": "d-1", "ccy": "BRL", "amt": "300", "state": "2", "ts": "1796122800000" }])),
+        )
+        .with(
+            "okx.test/api/v5/asset/withdrawal-history*",
+            okx_ok(
+                json!([{ "wdId": "w-1", "ccy": "BRL", "amt": "100", "fee": "0", "feeCcy": "BRL",
+                            "state": "2", "ts": "1796130000000" }]),
+            ),
+        )
+        .with("okx.test/api/v5/account/bills-archive*", okx_ok(json!([])))
+        .with("okx.test/api/v5/account/bills*", okx_ok(json!([])))
+        .with("okx.test/api/v5/asset/bills-history*", okx_ok(json!([])))
+        .with("okx.test/api/v5/asset/convert/history*", okx_ok(json!([])))
+        .with(
+            "okx.test/api/v5/fiat/deposit-order-history*",
+            okx_ok(
+                json!([{ "ordId": "pix-in", "ccy": "BRL", "amt": "300", "fee": "0", "state": "completed",
+                            "cTime": "1796122790000" }]),
+            ),
+        )
+        .with(
+            "okx.test/api/v5/fiat/withdrawal-order-history*",
+            okx_ok(
+                json!([{ "ordId": "pix-out", "ccy": "BRL", "amt": "100", "fee": "0", "state": "completed",
+                            "cTime": "1796129990000" }]),
+            ),
+        )
+        .with(
+            "okx.test/api/v5/account/balance*",
+            okx_ok(json!([{ "details": [{ "ccy": "BRL", "eq": "200" }] }])),
+        )
+        .with("okx.test/api/v5/asset/balances*", okx_ok(json!([])))
+        .with("okx.test/api/v5/finance/savings/balance*", okx_ok(json!([])))
+        .with(
+            "okx.test/api/v5/asset/asset-valuation*",
+            okx_ok(json!([{ "totalBal": "40", "ts": "1796223600000" }])),
+        )
+        .with("okx.test/api/v5/account/positions*", okx_ok(json!([])))
+        .prevent_stray_requests();
+
+    let ptax = FixedPtaxProvider { rate: Some(dec!(5.5)) };
+    let report = sync::run_with_ptax(&okx_config(&app), None, "higor", &ptax)
+        .await
+        .unwrap();
+
+    assert_eq!(report.inserted, 2, "{report:?}");
+    assert!(report.aligned.is_empty(), "{:?}", report.aligned);
+    assert_eq!(
+        report.reconciliation.divergences_count, 0,
+        "{:?}",
+        report.reconciliation
+    );
+}

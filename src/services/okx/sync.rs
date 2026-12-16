@@ -259,7 +259,11 @@ pub async fn run_with_ptax(
     }
 
     for order in &fiat_deposits_page.items {
-        if fiat_deposit_already_listed(order, &deposits_page.items) {
+        let deposits = deposits_page
+            .items
+            .iter()
+            .map(|d| (d.ccy.as_str(), d.amt.as_str(), d.ts.as_str()));
+        if fiat_order_already_listed(order, deposits) {
             ignored += 1;
             continue;
         }
@@ -271,6 +275,14 @@ pub async fn run_with_ptax(
         );
     }
     for order in &fiat_withdrawals_page.items {
+        let withdrawals = withdrawals_page
+            .items
+            .iter()
+            .map(|w| (w.ccy.as_str(), w.amt.as_str(), w.ts.as_str()));
+        if fiat_order_already_listed(order, withdrawals) {
+            ignored += 1;
+            continue;
+        }
         collect_outcome(
             candidate_from_fiat(account.id, order, false),
             &mut candidates,
@@ -1351,15 +1363,19 @@ fn already_executed(candidate: &Fill, known: &[Fill]) -> bool {
     nearby.contains(&size) || (!nearby.is_empty() && nearby.iter().copied().sum::<Decimal>() == size)
 }
 
-/// O mesmo PIX pode aparecer também no histórico de depósitos da conta funding.
-fn fiat_deposit_already_listed(order: &FiatOrder, deposits: &[Deposit]) -> bool {
+/// O mesmo PIX pode aparecer também no histórico de depósitos ou saques da conta funding.
+/// `listed` traz moeda, valor e instante (ms) de cada item desse histórico.
+fn fiat_order_already_listed<'a>(
+    order: &FiatOrder,
+    mut listed: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+) -> bool {
     let (Some(amount), Some(created)) = (parse_decimal(&order.amt), parse_ms(&order.c_time)) else {
         return false;
     };
-    deposits.iter().any(|deposit| {
-        deposit.ccy.trim().eq_ignore_ascii_case(order.ccy.trim())
-            && parse_decimal(&deposit.amt) == Some(amount)
-            && parse_ms(&deposit.ts).is_some_and(|ts| (ts - created).abs() <= 86_400_000)
+    listed.any(|(ccy, amt, ts)| {
+        ccy.trim().eq_ignore_ascii_case(order.ccy.trim())
+            && parse_decimal(amt) == Some(amount)
+            && parse_ms(ts).is_some_and(|ts| (ts - created).abs() <= 86_400_000)
     })
 }
 
