@@ -13,6 +13,7 @@ pub enum ImportKind {
     B3Position,
     B3Movement,
     Cotahist,
+    BankStatement,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -71,6 +72,7 @@ pub struct ImportRow {
     pub parsed: Option<serde_json::Value>,
     pub action: RowAction,
     pub transaction_id: Option<i64>,
+    pub bank_movement_id: Option<i64>,
     #[default]
     pub review_status: ReviewStatus,
     pub message: Option<String>,

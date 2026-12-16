@@ -7,6 +7,7 @@ const links = [
     { href: '/accounts', label: 'Contas e instituições' },
     { href: '/connections', label: 'Conexões' },
     { href: '/assets', label: 'Ativos' },
+    { href: '/statements/imports', label: 'Importar extratos e faturas' },
     { href: '/imports', label: 'Importar planilhas da B3' },
     { href: '/imports/review', label: 'Revisar importações' },
 ];

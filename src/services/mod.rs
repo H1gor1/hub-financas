@@ -11,3 +11,4 @@ pub mod overview;
 pub mod pluggy;
 pub mod portfolio;
 pub mod quotes;
+pub mod statements;

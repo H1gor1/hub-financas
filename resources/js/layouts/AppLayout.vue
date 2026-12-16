@@ -19,6 +19,7 @@ const links = [
     { href: '/', label: 'Visão geral' },
     { href: '/portfolio', label: 'Investimentos' },
     { href: '/transactions', label: 'Transações' },
+    { href: '/statements', label: 'Extratos' },
     { href: '/meal-cards', label: 'Cartão alimentação', short: 'Cartão' },
 ];
 

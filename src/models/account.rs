@@ -1,5 +1,6 @@
 use laravel::db::Json;
 use laravel::model::model;
+use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -13,10 +14,11 @@ pub enum AccountKind {
     Checking,
     Savings,
     Crypto,
+    CreditCard,
     Other,
 }
 
-/// Uma conta dentro de uma instituição (ex.: "Inter — investimentos").
+/// Uma conta ou cartão dentro de uma instituição (ex.: "Nubank — conta corrente", "Inter — cartão").
 #[model]
 pub struct Account {
     pub id: i64,
@@ -25,6 +27,11 @@ pub struct Account {
     #[default]
     pub currency: String,
     pub kind: AccountKind,
+    pub bank_code: Option<String>,
+    pub account_number: Option<String>,
+    pub closing_day: Option<i16>,
+    pub due_day: Option<i16>,
+    pub credit_limit: Option<Decimal>,
     pub notes: Option<String>,
     #[default]
     pub origin: Origin,

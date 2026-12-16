@@ -14,6 +14,7 @@ export const accountKinds: Record<string, string> = {
     checking: 'Corrente',
     savings: 'Poupança / caixinha',
     crypto: 'Cripto',
+    credit_card: 'Cartão de crédito',
     other: 'Outra',
 };
 
@@ -86,6 +87,46 @@ export const investmentKinds: Record<string, string> = {
 export const importKinds: Record<string, string> = {
     b3_movement: 'B3 — Movimentação',
     b3_position: 'B3 — Posição',
+    bank_statement: 'Extrato / Fatura',
+};
+
+export const movementSources: Record<string, string> = {
+    file: 'Arquivo',
+    pluggy: 'Pluggy',
+    manual: 'Manual',
+};
+
+export const movementKinds: Record<string, string> = {
+    income: 'Entrada',
+    expense: 'Saída',
+    transfer_in: 'Transf. recebida',
+    transfer_out: 'Transf. enviada',
+    card_purchase: 'Compra no cartão',
+    card_payment: 'Pagamento de fatura',
+    card_refund: 'Estorno / crédito',
+    iof: 'IOF',
+    fee: 'Tarifa',
+    interest: 'Rendimento',
+    adjustment: 'Ajuste',
+};
+
+export const movementCategories: Record<string, string> = {
+    transport: 'Transporte',
+    food: 'Alimentação',
+    shopping: 'Compras',
+    services: 'Serviços',
+    subscriptions: 'Assinaturas',
+    health: 'Saúde',
+    housing: 'Moradia',
+    education: 'Educação',
+    leisure: 'Lazer',
+    taxes_fees: 'Impostos e taxas',
+    yield: 'Rendimentos',
+    investments: 'Investimentos',
+    internal_transfer: 'Transferência interna',
+    bill_payment: 'Pagamento de fatura',
+    reserve: 'Reserva / caixinha',
+    other: 'Outros',
 };
 
 export const importStatuses: Record<string, string> = {

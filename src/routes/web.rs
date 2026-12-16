@@ -1,8 +1,9 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    account_balances, accounts, asset_logos, assets, connections, imports, institutions, meal_card_entries, meal_cards,
-    okx, okx_syncs, overview, portfolio, portfolio_exports, portfolio_status, quotes, transactions,
+    account_balances, accounts, asset_logos, assets, bank_movements, connections, imports, institutions,
+    meal_card_entries, meal_cards, okx, okx_syncs, overview, portfolio, portfolio_exports, portfolio_status, quotes,
+    statement_import_confirmations, statement_imports, statement_transfers, statements, transactions,
 };
 
 pub fn routes(route: &mut Router) {
@@ -51,6 +52,18 @@ pub fn routes(route: &mut Router) {
     route.get("/connections", connections::index);
     route.post("/connections", connections::store);
     route.post("/connections/token", connections::tokens::store);
+
+    route.get("/statements", statements::index);
+    route.get("/statements/imports", statement_imports::index);
+    route.post("/statements/imports", statement_imports::store);
+    route.get("/statements/imports/{import_batch}", statement_imports::show);
+    route.post(
+        "/statements/imports/{import_batch}/confirm",
+        statement_import_confirmations::store,
+    );
+    route.patch("/statements/movements/{bank_movement}", bank_movements::update);
+    route.delete("/statements/movements/{bank_movement}", bank_movements::destroy);
+    route.post("/statements/transfers/pair", statement_transfers::store);
 
     route.get("/integrations/okx", okx::index);
     route.post("/integrations/okx", okx_syncs::store_json);
