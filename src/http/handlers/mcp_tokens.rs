@@ -49,7 +49,10 @@ pub async fn store(config: Section<Mcp>, Valid(form): Valid<NewToken>) -> larave
         expires_at,
     })
     .await?;
-    Ok(page(&config).await?.flash("token", token))
+    Ok(page(&config)
+        .await?
+        .flash("token", token)
+        .with_header("cache-control", "no-store"))
 }
 
 pub async fn destroy(mut mcp_token: McpToken) -> laravel::Result<Redirect> {

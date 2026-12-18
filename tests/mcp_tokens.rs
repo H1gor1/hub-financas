@@ -18,7 +18,10 @@ async fn creating_a_token_shows_it_once_and_stores_only_the_hash(app: Applicatio
     let created = via_proxy(app.post("/integrations/mcp"))
         .json(json!({"name": "Claude Code no notebook", "expires_in_days": 90}))
         .await;
-    let page = created.assert_ok().assert_inertia();
+    let page = created
+        .assert_ok()
+        .assert_header("cache-control", "no-store")
+        .assert_inertia();
     page.component("Mcp/Index")
         .equals("url", "https://patrimonio.example/mcp")
         .equals("tokens.0.name", "Claude Code no notebook")
