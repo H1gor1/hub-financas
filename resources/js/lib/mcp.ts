@@ -20,6 +20,13 @@ export function tokenStatus(token: McpToken, now = Date.now()): TokenStatus {
     return 'active';
 }
 
+const day = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeZone: 'America/Sao_Paulo' });
+
+/** Data no fuso de São Paulo (o servidor grava em UTC; 22h de um dia já é o dia seguinte em UTC). */
+export function tokenDate(iso: string | null | undefined): string {
+    return iso ? day.format(new Date(iso)) : '';
+}
+
 export const statusLabels: Record<TokenStatus, string> = {
     active: 'Ativo',
     expired: 'Expirado',

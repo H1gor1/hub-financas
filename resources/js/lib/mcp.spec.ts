@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { claudeCommand, clientJson, tokenStatus, tools, type McpToken } from './mcp';
+import { claudeCommand, clientJson, tokenDate, tokenStatus, tools, type McpToken } from './mcp';
 
 const token = (patch: Partial<McpToken> = {}): McpToken => ({
     id: 1,
@@ -21,6 +21,11 @@ describe('mcp', () => {
         expect(
             tokenStatus(token({ revoked_at: '2026-12-17T11:00:00Z', expires_at: '2026-12-01T00:00:00Z' }), now),
         ).toBe('revoked');
+    });
+
+    it('mostra a data no fuso de São Paulo', () => {
+        expect(tokenDate('2026-12-18T00:16:00Z')).toBe('17/12/2026');
+        expect(tokenDate(null)).toBe('');
     });
 
     it('monta o comando do Claude Code com o token ou o marcador', () => {

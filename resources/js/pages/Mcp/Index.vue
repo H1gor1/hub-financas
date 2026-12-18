@@ -6,11 +6,11 @@ import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import PanelDialog from '@/components/PanelDialog.vue';
 import SaveButton from '@/components/SaveButton.vue';
 import CopyField from '@/components/mcp/CopyField.vue';
-import { formatDate } from '@/lib/format';
 import {
     claudeCommand,
     clientJson,
     statusLabels,
+    tokenDate,
     tokenStatus,
     tools,
     validityOptions,
@@ -122,11 +122,11 @@ const tones: Record<TokenStatus, string> = {
                         </div>
                         <small class="block font-mono text-secondary">{{ token.prefix }}…</small>
                         <small class="block text-secondary">
-                            Criado em {{ formatDate(token.created_at) }} ·
-                            <template v-if="token.revoked_at">revogado em {{ formatDate(token.revoked_at) }}</template>
+                            Criado em {{ tokenDate(token.created_at) }} ·
+                            <template v-if="token.revoked_at">revogado em {{ tokenDate(token.revoked_at) }}</template>
                             <template v-else-if="token.expires_at"
                                 >{{ tokenStatus(token) === 'expired' ? 'expirou' : 'expira' }} em
-                                {{ formatDate(token.expires_at) }}</template
+                                {{ tokenDate(token.expires_at) }}</template
                             >
                             <template v-else>sem validade</template>
                         </small>
