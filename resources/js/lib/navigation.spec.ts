@@ -33,6 +33,7 @@ describe('navigation', () => {
             '/connections',
             '/imports/review',
             '/news',
+            '/integrations/mcp',
             '/status',
         ]) {
             expect(hrefs).toContain(href);

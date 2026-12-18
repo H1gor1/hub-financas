@@ -9,6 +9,7 @@ pub mod connection_syncs;
 pub mod connections;
 pub mod imports;
 pub mod institutions;
+pub mod mcp_tokens;
 pub mod meal_card_entries;
 pub mod meal_cards;
 pub mod news;

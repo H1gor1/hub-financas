@@ -2,8 +2,8 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     account_balances, account_holdings, account_net_worth, accounts, asset_logos, assets, bank_movements,
-    connection_syncs, connections, imports, institutions, meal_card_entries, meal_cards, news, news_refreshes,
-    news_sources, okx, okx_syncs, overview, portfolio, portfolio_exports, portfolio_status, quotes,
+    connection_syncs, connections, imports, institutions, mcp_tokens, meal_card_entries, meal_cards, news,
+    news_refreshes, news_sources, okx, okx_syncs, overview, portfolio, portfolio_exports, portfolio_status, quotes,
     statement_import_confirmations, statement_imports, statement_transfers, statements, status, transactions,
 };
 
@@ -79,6 +79,11 @@ pub fn routes(route: &mut Router) {
     route.get("/integrations/okx", okx::index);
     route.post("/integrations/okx", okx_syncs::store_json);
     route.post("/integrations/okx/syncs", okx_syncs::store);
+
+    // Fora de `/mcp*`: esse caminho vai direto do Caddy para o servidor MCP, sem Authelia.
+    route.get("/integrations/mcp", mcp_tokens::index);
+    route.post("/integrations/mcp", mcp_tokens::store);
+    route.delete("/integrations/mcp/{mcp_token}", mcp_tokens::destroy);
 
     route.fallback(async || laravel::abort(404));
 }

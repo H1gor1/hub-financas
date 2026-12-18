@@ -418,7 +418,9 @@ done
 
 ## MCP opcional para consultas privadas
 
-O binário `patrimonio-mcp` vem na mesma imagem do app. O [SDK rmcp](https://docs.rs/rmcp/3.15.0/rmcp/) serve [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) em `/mcp`. O token dá acesso à carteira inteira. Use apenas em clientes confiáveis, com HTTPS. Não há ordens, alterações ou recomendações de investimento.
+O binário `patrimonio-mcp` vem na mesma imagem do app. O [SDK rmcp](https://docs.rs/rmcp/3.15.0/rmcp/) serve [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) em `/mcp`. Cada token dá acesso de leitura à carteira inteira. Use apenas em clientes confiáveis, com HTTPS. Não há ordens, alterações ou recomendações de investimento.
+
+Os tokens são criados e revogados na tela **MCP** do app (`/integrations/mcp`, no grupo Organizar): um por cliente, com validade opcional. O token aparece uma única vez, logo após criar, já dentro do comando do Claude Code e do JSON prontos para copiar; o banco guarda só o SHA-256. O servidor relê a lista de tokens ativos a cada 30 s, então revogar vale em até 30 s; um token desconhecido força a releitura (no máximo uma por segundo), então um token recém-criado vale na hora. A mesma tela mostra a URL, as instruções para Claude Code, clientes com `url` + `headers` (`.mcp.json`, Cursor) e Claude Desktop/claude.ai (conector personalizado), e a lista de ferramentas. A URL exibida é `MCP_PUBLIC_URL` ou, se vazio, `APP_URL` + `/mcp`.
 
 1. Depois de migrar o banco, crie a role uma única vez. Gere uma senha hexadecimal aleatória de 32 bytes em um gerenciador de senhas. Informe-a no comando interativo do psql e repita-a no prompt do Bash. O script exige privilégios administrativos e falha se a role já existir.
 
@@ -431,12 +433,9 @@ printf 'postgres://patrimonio_ro:%s@patrimonio-db:5432/patrimonio' "$ro_password
 unset ro_password
 ```
 
-2. Gere outro valor independente de 32 bytes para o Bearer e salve-o no gerenciador. Use o mesmo valor no cliente e no prompt abaixo. O Quadlet recebe somente esses dois secrets. O serviço usa a rede interna, 96 MiB e 25% de uma CPU.
+2. Instale e suba o serviço. O Quadlet recebe o secret do banco e, opcionalmente, o token legado `patrimonio-mcp-token` (`MCP_BEARER_TOKEN`). Numa instalação nova, tire a linha `Secret=patrimonio-mcp-token…` de `patrimonio-mcp.container` antes de instalar: os tokens vêm da tela. O serviço usa a rede interna, 96 MiB e 25% de uma CPU.
 
 ```bash
-read -rsp 'Token hexadecimal do MCP: ' mcp_token
-printf '%s' "$mcp_token" | podman secret create patrimonio-mcp-token -
-unset mcp_token
 install -m 644 deploy/quadlet/patrimonio-mcp.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user start patrimonio-mcp.service
@@ -444,14 +443,18 @@ systemctl --user status patrimonio-mcp.service
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8091/mcp
 ```
 
-3. Confirme o `401` local. No **Caddy existente**, verifique `caddy list-modules | grep http.handlers.rate_limit`. Se necessário, inclua [mholt/caddy-ratelimit](https://github.com/mholt/caddy-ratelimit) na build do mesmo Caddy antes de habilitar a rota. Descomente o bloco `route /mcp*` de `deploy/caddy/patrimonio.caddy` no site ativo, dentro de `route` antes de `forward_auth`. Ele limita a 60 requisições por IP por minuto, preserva o Bearer e encaminha para `127.0.0.1:8091` sem Authelia. As demais rotas continuam com Authelia.
+3. Confirme o `401` local. No **Caddy existente**, verifique `caddy list-modules | grep http.handlers.rate_limit`. Se necessário, inclua [mholt/caddy-ratelimit](https://github.com/mholt/caddy-ratelimit) na build do mesmo Caddy antes de habilitar a rota. Descomente o bloco `route /mcp*` de `deploy/caddy/patrimonio.caddy` no site ativo, dentro de `route` antes de `forward_auth`. Ele limita a 60 requisições por IP por minuto, preserva o Bearer e encaminha para `127.0.0.1:8091` sem Authelia. As demais rotas (inclusive a tela de tokens, fora de `/mcp*`) continuam com Authelia.
 
 ```sh
 sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemctl reload caddy
 curl -sS -o /dev/null -w '%{http_code}\n' https://patrimonio.higorlino.dev/mcp
 ```
 
-4. Confirme o `401` externo. Configure o cliente MCP com transporte HTTP, URL `https://patrimonio.higorlino.dev/mcp` e cabeçalho `Authorization: Bearer <token>` vindo de um segredo local. Verifique `tools/list` e chame `portfolio_summary`. Para rotacionar o token, recrie o secret com `podman secret create --replace`, reinicie `patrimonio-mcp.service` e atualize o cliente. Reinicie também essa unidade ao atualizar a imagem.
+4. Confirme o `401` externo. Crie um token na tela **MCP**, rode o comando do Claude Code mostrado ali (ou cole o JSON no cliente), verifique `tools/list` e chame `portfolio_summary`. Reinicie `patrimonio-mcp.service` ao atualizar a imagem.
+
+**Produção que já usa o token único.** A atualização é compatível: `MCP_BEARER_TOKEN` continua aceito enquanto o secret existir. Passos: atualize a imagem e rode `migrate` (cria `mcp_tokens` e, como a role já existe, concede a leitura das colunas necessárias); reinicie `patrimonio-mcp.service`; crie um token por cliente na tela e troque-o nos clientes; quando nenhum cliente usar mais o token antigo, tire a linha `Secret=patrimonio-mcp-token…` do Quadlet instalado, rode `systemctl --user daemon-reload`, reinicie o serviço e apague o secret com `podman secret rm patrimonio-mcp-token`.
+
+O MCP não grava o último uso (a role é somente leitura); ele registra no log `MCP: acesso com o token #id (prefixo…)` no máximo uma vez por token a cada 30 s. Veja com `journalctl --user -u patrimonio-mcp`.
 
 | Ferramenta | Consulta |
 | --- | --- |
