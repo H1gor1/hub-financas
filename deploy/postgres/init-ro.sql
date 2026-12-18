@@ -13,4 +13,7 @@ BEGIN
     IF to_regclass('public.news_items') IS NOT NULL THEN
         GRANT SELECT ON public.news_items TO patrimonio_ro;
     END IF;
+    IF to_regclass('public.mcp_tokens') IS NOT NULL THEN
+        GRANT SELECT (id, prefix, token_hash, expires_at, revoked_at) ON public.mcp_tokens TO patrimonio_ro;
+    END IF;
 END $$;

@@ -2,6 +2,7 @@ mod account;
 mod asset;
 mod import;
 mod institution;
+mod mcp_token;
 mod meal_card;
 mod news;
 mod origin;
@@ -19,6 +20,7 @@ pub use import::{
     B3PositionSnapshot, ImportBatch, ImportKind, ImportRow, ImportStatus, ReviewStatus, RowAction, SnapshotSheet,
 };
 pub use institution::{Institution, InstitutionKind};
+pub use mcp_token::McpToken;
 pub use meal_card::{MealCard, MealCardEntry, MealCardKind, MealCategory, MealEntryKind};
 pub use news::{NewsItem, NewsKind, NewsSource};
 pub use origin::Origin;
