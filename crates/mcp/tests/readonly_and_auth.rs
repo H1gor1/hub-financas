@@ -102,6 +102,28 @@ async fn table_tokens_are_checked_and_legacy_still_works() {
     }
 }
 
+#[tokio::test]
+#[ignore = "requer PostgreSQL migrado e descartável (MCP_TEST_DATABASE_URL)"]
+async fn token_created_after_the_cache_loaded_works_without_waiting_the_ttl() {
+    let db = database().await;
+    db.batch_execute("SET LOCAL ROLE patrimonio_ro").await.unwrap();
+    let app = protect(
+        Router::new().route("/mcp", post(|| async {})),
+        Tokens::new(Some(db.clone()), None),
+    );
+    assert_eq!(status(&app, "pmcp_novo").await, StatusCode::UNAUTHORIZED);
+
+    db.batch_execute(
+        "RESET ROLE;
+        INSERT INTO mcp_tokens(name, token_hash, prefix) VALUES ('novo', encode(sha256('pmcp_novo'), 'hex'), 'pmcp_no');
+        SET LOCAL ROLE patrimonio_ro;",
+    )
+    .await
+    .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(status(&app, "pmcp_novo").await, StatusCode::OK);
+}
+
 async fn rpc(app: &Router, method: &str, mut params: Value) -> Value {
     params["_meta"] = json!({
         "io.modelcontextprotocol/protocolVersion":"2026-07-28",

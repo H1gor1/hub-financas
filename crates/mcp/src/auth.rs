@@ -18,6 +18,9 @@ use tokio_postgres::Client;
 
 /// Revogar um token na tela leva no máximo isso para valer aqui.
 const CACHE_TTL: Duration = Duration::from_secs(30);
+/// Um token desconhecido recarrega a lista (um token recém-criado vale na hora), no máximo uma vez
+/// por intervalo, para bearers inválidos não virarem uma consulta por request.
+const MISS_RELOAD: Duration = Duration::from_secs(1);
 
 /// Bearers aceitos: os tokens ativos de `mcp_tokens` e, opcionalmente, o `MCP_BEARER_TOKEN` legado.
 pub struct Tokens {
@@ -64,7 +67,9 @@ impl Tokens {
         let Some(db) = &self.db else { return Ok(false) };
         let hash = hex(&digest);
         let mut cache = self.cache.lock().await;
-        if cache.as_ref().is_none_or(|c| c.loaded_at.elapsed() >= CACHE_TTL) {
+        let older_than = |c: &Option<Cache>, age| c.as_ref().is_none_or(|c| c.loaded_at.elapsed() >= age);
+        let known = |c: &Option<Cache>| c.as_ref().is_some_and(|c| c.active.iter().any(|t| t.hash == hash));
+        if older_than(&cache, CACHE_TTL) || (!known(&cache) && older_than(&cache, MISS_RELOAD)) {
             *cache = Some(load(db).await?);
         }
         let now = Utc::now();
