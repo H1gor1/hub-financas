@@ -76,7 +76,7 @@ async fn changed_row_respects_locked_fields(app: Application) {
 #[laravel::test]
 async fn unknown_kind_goes_to_review_queue(app: Application) {
     let account = account().await;
-    let batch = upload_movements(&app, &movements(&[auction("20/01/2026")]), account.id).await;
+    let batch = upload_movements(&app, &movements(&[unknown("20/01/2026")]), account.id).await;
     assert_eq!(rows(&batch).await[0].action, RowAction::Unrecognized);
 
     confirm(&app, &batch).await;
@@ -99,7 +99,7 @@ async fn unknown_kind_goes_to_review_queue(app: Application) {
 #[laravel::test]
 async fn resolving_review_item_creates_transaction_with_origin_import_b3(app: Application) {
     let account = account().await;
-    let batch = upload_movements(&app, &movements(&[auction("20/01/2026")]), account.id).await;
+    let batch = upload_movements(&app, &movements(&[unknown("20/01/2026")]), account.id).await;
     confirm(&app, &batch).await;
     let row = rows(&batch).await.remove(0);
 
@@ -187,7 +187,7 @@ async fn position_import_reports_divergence(app: Application) {
         .assert_redirect();
     let batch = latest_batch().await;
 
-    let report = divergence::report(&rows(&batch).await).await.unwrap();
+    let report = divergence::report(&batch, &rows(&batch).await).await.unwrap();
     let abcd = report.iter().find(|d| d.code == "ABCD3").unwrap();
     assert!(!abcd.matches);
     assert_eq!(abcd.computed_quantity.as_deref(), Some("100"));
@@ -242,7 +242,7 @@ async fn confirmation_rechecks_overlapping_previews(app: Application) {
 #[laravel::test]
 async fn review_queues_once_and_resolves_legacy_duplicates_only_once(app: Application) {
     let account = account().await;
-    let file = movements(&[auction("20/01/2026")]);
+    let file = movements(&[unknown("20/01/2026")]);
     let first = upload_movements(&app, &file, account.id).await;
     confirm(&app, &first).await;
     let second = upload_movements(&app, &file, account.id).await;
@@ -290,8 +290,9 @@ async fn positions_group_by_symbol_and_movements_restore_deleted_assets(app: App
         .form([("kind", "b3_position")])
         .await
         .assert_redirect();
-    let positions = rows(&latest_batch().await).await;
-    let report = divergence::report(&positions).await.unwrap();
+    let position_batch = latest_batch().await;
+    let positions = rows(&position_batch).await;
+    let report = divergence::report(&position_batch, &positions).await.unwrap();
     assert_eq!(report.len(), 1);
     assert_eq!(report[0].b3_quantity, "100");
     assert!(report[0].matches);
@@ -299,13 +300,13 @@ async fn positions_group_by_symbol_and_movements_restore_deleted_assets(app: App
     via_proxy(app.delete(format!("/assets/{}", asset.id)))
         .await
         .assert_redirect();
-    let report = divergence::report(&positions).await.unwrap();
+    let report = divergence::report(&position_batch, &positions).await.unwrap();
     assert_eq!(report[0].computed_quantity, None);
     let next = upload_movements(&app, &movements(&[buy("03/01/2026", 10.0, 10.0)]), account.id).await;
     confirm(&app, &next).await;
     assert_eq!(Asset::query().count().await.unwrap(), 1);
     assert!(Asset::find(asset.id).await.unwrap().unwrap().deleted_at.is_none());
-    let report = divergence::report(&positions).await.unwrap();
+    let report = divergence::report(&position_batch, &positions).await.unwrap();
     assert_eq!(report[0].computed_quantity.as_deref(), Some("110"));
 }
 
@@ -322,8 +323,8 @@ fn buy(date: &'static str, qty: f64, price: f64) -> (Row, [f64; 3]) {
 }
 
 /// Tipo que o sistema não conhece: tem que ir para a revisão.
-fn auction(date: &'static str) -> (Row, [f64; 3]) {
-    (["Credito", date, "Leilão de Fração", PRODUCT], [1.0, 9.9, 9.9])
+fn unknown(date: &'static str) -> (Row, [f64; 3]) {
+    (["Credito", date, "Cessão de Direitos", PRODUCT], [1.0, 9.9, 9.9])
 }
 
 fn movements(rows: &[(Row, [f64; 3])]) -> Vec<u8> {

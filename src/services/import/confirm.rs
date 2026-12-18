@@ -83,6 +83,10 @@ async fn apply_movements(batch: &mut ImportBatch, rows: Vec<ImportRow>) -> larav
                 let entry = create_transaction(account_id, &row, &candidate, None).await?;
                 touched.extend(entry.asset_id);
                 transaction_id = Some(entry.id);
+                settle_old_reviews(key, Some(entry.id)).await?;
+            }
+            (_, Some(candidate), _) if candidate.informational.is_some() => {
+                settle_old_reviews(key, None).await?;
             }
             (Decision::Changed { .. } | Decision::ManualConflict { .. }, Some(candidate), Some(entry)) => {
                 touched.extend(update_unlocked(entry, &row, &candidate).await?);
@@ -105,6 +109,22 @@ async fn apply_movements(batch: &mut ImportBatch, rows: Vec<ImportRow>) -> larav
     summary["counts"] = serde_json::json!(counts);
     update!(batch { summary }).await?;
     Ok(touched)
+}
+
+/// Linhas que uma versão anterior do importador mandou para a revisão e que agora são reconhecidas:
+/// saem da fila ligadas ao lançamento criado (ou ignoradas, se a linha só informa).
+async fn settle_old_reviews(key: &str, transaction_id: Option<i64>) -> laravel::Result<()> {
+    let status = match transaction_id {
+        Some(_) => "resolved",
+        None => "ignored",
+    };
+    db::query!(
+        "UPDATE import_rows SET review_status = {status}, transaction_id = COALESCE({transaction_id}, transaction_id), \
+         updated_at = now() WHERE key_hash = {key} AND review_status = 'pending'"
+    )
+    .update()
+    .await?;
+    Ok(())
 }
 
 /// A fila de revisão pode informar o ativo quando a planilha não traz o código.

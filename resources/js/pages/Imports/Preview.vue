@@ -4,7 +4,7 @@ import { computed, ref } from 'vue';
 
 import LoadingSpinner from '@/components/LoadingSpinner.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
-import { formatQuantity } from '@/lib/format';
+import { formatDate, formatQuantity } from '@/lib/format';
 import { importKinds, rowActions } from '@/lib/labels';
 import { MASKED_QUANTITY, valuesHidden } from '@/lib/privacy';
 import { notify } from '@/lib/toast';
@@ -36,6 +36,8 @@ interface Divergence {
     b3_quantity: string;
     computed_quantity: string | null;
     matches: boolean;
+    /** Última movimentação importada, quando o calculado é menor e a posição é mais nova. */
+    missing_since: string | null;
 }
 
 const props = defineProps<{ batch: Batch; rows: Row[]; divergences: Divergence[] }>();
@@ -143,6 +145,10 @@ function confirm() {
                     <span :class="d.matches ? 'text-positive' : 'text-negative'">
                         {{ d.matches ? 'bate' : 'diverge' }}
                     </span>
+                    <p v-if="d.missing_since" class="w-full text-secondary">
+                        Movimentações depois de {{ formatDate(d.missing_since).slice(0, 5) }} ainda não importadas —
+                        exporte a movimentação da B3 a partir dessa data e importe.
+                    </p>
                 </li>
             </ul>
         </section>
