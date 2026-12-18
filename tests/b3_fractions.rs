@@ -205,6 +205,51 @@ async fn position_newer_than_last_movement_hints_missing_import(app: Application
     assert_eq!(on.missing_since, None, "só quando o calculado é menor");
 }
 
+#[laravel::test]
+async fn custody_transfer_of_two_classes_on_the_same_day_keeps_each_average_price(app: Application) {
+    const TAEE11: &str = "TAEE11 - TRANSMISSORA ALIANCA DE ENERGIA ELETRICA S.A.";
+    const TAEE4: &str = "TAEE4 - TRANSMISSORA ALIANCA DE ENERGIA ELETRICA S.A.";
+    let account = account().await;
+    let lines: [Line; 6] = [
+        (
+            "Credito",
+            "10/03/2025",
+            "Transferência - Liquidação",
+            TAEE11,
+            10.0,
+            Some(35.0),
+            Some(350.0),
+        ),
+        (
+            "Credito",
+            "10/03/2025",
+            "Transferência - Liquidação",
+            TAEE4,
+            30.0,
+            Some(12.0),
+            Some(360.0),
+        ),
+        ("Debito", "05/05/2025", "Transferência", TAEE11, 10.0, None, None),
+        ("Credito", "05/05/2025", "Transferência", TAEE11, 10.0, None, None),
+        ("Debito", "05/05/2025", "Transferência", TAEE4, 30.0, None, None),
+        ("Credito", "05/05/2025", "Transferência", TAEE4, 30.0, None, None),
+    ];
+    let batch = upload(&app, &movements(&lines), account.id).await;
+    confirm(&app, &batch).await;
+
+    for (symbol, qty, cost) in [("TAEE11", dec!(10), dec!(350)), ("TAEE4", dec!(30), dec!(360))] {
+        let asset = asset(symbol).await;
+        assert_eq!(asset.ledger_error, None, "{symbol} sem erro no livro");
+        let position = latest(asset.id).await;
+        assert_eq!(number(&position.quantity), qty, "{symbol}");
+        assert_eq!(
+            number(&position.total_cost).round_dp(6),
+            cost,
+            "{symbol}: troca de custódia não mistura PM"
+        );
+    }
+}
+
 // --- apoio ---------------------------------------------------------------
 
 /// Uma prévia antiga confirmada com as linhas desconhecidas pendentes de revisão.

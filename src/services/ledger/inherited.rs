@@ -69,6 +69,7 @@ pub(super) fn costs(entries: &[Transaction], depth: usize) -> CostsFuture<'_> {
             let Some(asset_id) = entry.asset_id else { continue };
             let root = root(&symbols.get(asset_id).await?);
             let (outs, ins) = group(entry.account_id, entry.trade_date, &root, &mut symbols).await?;
+            let (outs, ins) = counterparts(entry, outs, ins);
             if outs.is_empty() {
                 // Sem saída no grupo: vale a regra da transferência externa (informe o custo).
                 continue;
@@ -82,6 +83,33 @@ pub(super) fn costs(entries: &[Transaction], depth: usize) -> CostsFuture<'_> {
         }
         Ok(costs)
     })
+}
+
+/// Saídas que dão custo a esta entrada. Se o mesmo ativo saiu e entrou no dia (troca de custódia),
+/// o custo fica com ele: TAEE11 e TAEE4 transferidos juntos não misturam preço médio. As demais
+/// saídas (ex.: a fração da KLBN11) vão para as entradas de ativos que não saíram (KLBN3, KLBN4).
+fn counterparts(
+    entry: &Transaction,
+    outs: Vec<Transaction>,
+    ins: Vec<Transaction>,
+) -> (Vec<Transaction>, Vec<Transaction>) {
+    if outs.iter().any(|out| out.asset_id == entry.asset_id) {
+        let same = |leg: &Transaction| leg.asset_id == entry.asset_id;
+        return (
+            outs.into_iter().filter(same).collect(),
+            ins.into_iter().filter(same).collect(),
+        );
+    }
+    let out_assets: HashSet<_> = outs.iter().map(|out| out.asset_id).collect();
+    let in_assets: HashSet<_> = ins.iter().map(|leg| leg.asset_id).collect();
+    (
+        outs.into_iter()
+            .filter(|out| !in_assets.contains(&out.asset_id))
+            .collect(),
+        ins.into_iter()
+            .filter(|leg| !out_assets.contains(&leg.asset_id))
+            .collect(),
+    )
 }
 
 /// Parte do custo das saídas do grupo que cabe a esta entrada (proporcional à quantidade).
