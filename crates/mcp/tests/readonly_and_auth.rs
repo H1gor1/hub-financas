@@ -4,7 +4,7 @@ use axum::{
     http::{Request, StatusCode},
     routing::post,
 };
-use patrimonio_mcp::{protect, router};
+use patrimonio_mcp::{Tokens, protect, router};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio_postgres::{Client, NoTls};
@@ -12,7 +12,10 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn missing_or_wrong_bearer_returns_401() {
-    let app = protect(Router::new().route("/mcp", post(|| async {})), "synthetic");
+    let app = protect(
+        Router::new().route("/mcp", post(|| async {})),
+        Tokens::new(None, Some("synthetic")),
+    );
     for authorization in [None, Some("Bearer wrong"), Some("Basic synthetic")] {
         let mut req = Request::post("/mcp");
         if let Some(value) = authorization {
@@ -57,6 +60,45 @@ async fn readonly_role_rejects_write_and_cannot_read_sessions() {
         let error = db.batch_execute(sql).await.unwrap_err();
         assert_eq!(error.code().unwrap().code(), "42501", "{sql}");
         db.batch_execute("ROLLBACK TO attempt").await.unwrap();
+    }
+}
+
+async fn status(app: &Router, token: &str) -> StatusCode {
+    let req = Request::post("/mcp")
+        .header("Authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    app.clone().oneshot(req).await.unwrap().status()
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL migrado e descartável (MCP_TEST_DATABASE_URL)"]
+async fn table_tokens_are_checked_and_legacy_still_works() {
+    let db = database().await;
+    // `expires_at` é `timestamp` sem fuso, em UTC (como o app grava).
+    db.batch_execute(
+        "INSERT INTO mcp_tokens(name, token_hash, prefix, expires_at, revoked_at) VALUES
+        ('ativo', encode(sha256('pmcp_ativo'), 'hex'), 'pmcp_at', (now() AT TIME ZONE 'UTC') + interval '1 day', NULL),
+        ('sem validade', encode(sha256('pmcp_sempre'), 'hex'), 'pmcp_se', NULL, NULL),
+        ('revogado', encode(sha256('pmcp_revogado'), 'hex'), 'pmcp_re', NULL, now() AT TIME ZONE 'UTC'),
+        ('expirado', encode(sha256('pmcp_expirado'), 'hex'), 'pmcp_ex', (now() AT TIME ZONE 'UTC') - interval '1 minute', NULL);
+        SET LOCAL ROLE patrimonio_ro;",
+    )
+    .await
+    .unwrap();
+    let app = protect(
+        Router::new().route("/mcp", post(|| async {})),
+        Tokens::new(Some(db), Some("legado")),
+    );
+    for (token, expected) in [
+        ("pmcp_ativo", StatusCode::OK),
+        ("pmcp_sempre", StatusCode::OK),
+        ("legado", StatusCode::OK),
+        ("pmcp_revogado", StatusCode::UNAUTHORIZED),
+        ("pmcp_expirado", StatusCode::UNAUTHORIZED),
+        ("pmcp_inexistente", StatusCode::UNAUTHORIZED),
+    ] {
+        assert_eq!(status(&app, token).await, expected, "{token}");
     }
 }
 
@@ -111,7 +153,7 @@ async fn valid_bearer_lists_and_calls_portfolio_tools() {
     (71,'2025-01-01','contribution',10),(71,'2025-02-01','withdrawal',4),
     (72,'2025-01-01','contribution',100);
     SET LOCAL ROLE patrimonio_ro;").await.unwrap();
-    let app = router(db, "synthetic");
+    let app = router(db, Some("synthetic"));
     let cross_origin = Request::post("/mcp")
         .header("Host", "patrimonio.higorlino.dev")
         .header("Origin", "https://untrusted.example")
