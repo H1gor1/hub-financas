@@ -55,6 +55,24 @@ impl Firecrawl {
     }
 }
 
+/// Endereço público do MCP mostrado na tela de tokens: `MCP_PUBLIC_URL`, ou `APP_URL` + `/mcp`.
+#[derive(Clone, Debug, Section)]
+pub struct Mcp {
+    #[env("MCP_PUBLIC_URL")]
+    public_url: Option<String>,
+    #[env("APP_URL")]
+    app_url: Option<String>,
+}
+
+impl Mcp {
+    pub fn url(&self) -> String {
+        non_empty(self.public_url.as_deref()).unwrap_or_else(|| {
+            let app = non_empty(self.app_url.as_deref()).unwrap_or_default();
+            format!("{}/mcp", app.trim_end_matches('/'))
+        })
+    }
+}
+
 /// Credenciais da OKX API v5 (exclusivamente somente leitura), lidas de secrets/env.
 #[derive(Clone, Section)]
 pub struct Okx {

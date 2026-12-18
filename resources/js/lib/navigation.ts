@@ -58,6 +58,11 @@ export const navigation: NavGroup[] = [
                 label: 'Conexões',
                 icon: 'M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
             },
+            {
+                href: '/integrations/mcp',
+                label: 'MCP',
+                icon: 'M9 3.5v4M15 3.5v4M6.5 7.5h11v3.5a5.5 5.5 0 0 1-11 0ZM12 16.5v4',
+            },
             { href: '/status', label: 'Status', icon: 'M3.5 12.5h4l2.5-6 4 11 2.5-5h4' },
         ],
     },
