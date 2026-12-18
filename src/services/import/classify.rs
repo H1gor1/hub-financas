@@ -53,6 +53,11 @@ impl Decision {
 }
 
 pub fn classify(candidate: &Candidate, content_hash: &str, existing: Option<&Transaction>) -> Decision {
+    if let Some(note) = &candidate.informational {
+        return Decision::Duplicate {
+            note: Some(note.clone()),
+        };
+    }
     let Some(existing) = existing else {
         return match candidate.needs_review() {
             Some(why) => Decision::Unrecognized(why),

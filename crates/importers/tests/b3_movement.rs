@@ -31,7 +31,7 @@ fn sample() -> Vec<u8> {
             movement(
                 "Credito",
                 "20/01/2026",
-                "Leilão de Fração",
+                "Cessão de Direitos",
                 "ABCD3 - EMPRESA FICTICIA S.A.",
                 Num(1.0),
                 Text("-"),
@@ -146,8 +146,8 @@ fn unknown_kind_is_kept_not_dropped() {
     let rows = parse_movements(&sample()).unwrap();
     assert_eq!(rows.len(), 3);
     let row = rows[2].result.as_ref().unwrap();
-    assert_eq!(row.kind, MovementKind::Unknown("Leilão de Fração".into()));
-    assert_eq!(row.raw_kind, "Leilão de Fração");
+    assert_eq!(row.kind, MovementKind::Unknown("Cessão de Direitos".into()));
+    assert_eq!(row.raw_kind, "Cessão de Direitos");
 }
 
 #[test]
@@ -218,4 +218,17 @@ fn missing_required_column_is_file_error() {
     ];
     let err = parse_movements(&xlsx(&[("Movimentação", header, vec![])])).unwrap_err();
     assert_eq!(err, ImportError::MissingColumn("Movimentação".into()));
+}
+
+#[test]
+fn fraction_and_plain_transfer_kinds_are_recognized() {
+    let kinds = [
+        ("Transferência", MovementKind::Transfer),
+        ("Transferência - Liquidação", MovementKind::Settlement),
+        ("Fração em Ativos", MovementKind::FractionToAuction),
+        ("Leilão de Fração", MovementKind::FractionAuction),
+    ];
+    for (text, expected) in kinds {
+        assert_eq!(MovementKind::from_b3(text), expected, "{text}");
+    }
 }

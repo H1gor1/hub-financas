@@ -85,7 +85,7 @@ pub async fn show(import_batch: ImportBatch) -> laravel::Result<Page> {
         .get()
         .await?;
     let divergences = match import_batch.kind {
-        ImportKind::B3Position => divergence::report(&rows).await?,
+        ImportKind::B3Position => divergence::report(&import_batch, &rows).await?,
         _ => Vec::new(),
     };
 
