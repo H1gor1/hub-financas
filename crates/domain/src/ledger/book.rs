@@ -81,7 +81,10 @@ impl Book {
 
     fn move_account_qty(&mut self, account: i64, event: &LedgerEvent) {
         match *event {
-            LedgerEvent::Buy { qty, .. } | LedgerEvent::Bonus { qty, .. } | LedgerEvent::TransferIn { qty, .. } => {
+            LedgerEvent::Buy { qty, .. }
+            | LedgerEvent::Bonus { qty, .. }
+            | LedgerEvent::TransferIn { qty, .. }
+            | LedgerEvent::InheritedIn { qty, .. } => {
                 *self.by_account.entry(account).or_default() += qty;
             }
             LedgerEvent::Sell { qty, .. } | LedgerEvent::TransferOut { qty } => {

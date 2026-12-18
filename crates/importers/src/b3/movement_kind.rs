@@ -16,6 +16,13 @@ pub enum MovementKind {
     ReverseSplit,
     /// "Bonificação em Ativos".
     Bonus,
+    /// "Transferência" (sem liquidação): só quantidade, sem dinheiro. Ex.: fração da unit
+    /// desmembrada em ações ON/PN, troca de custódia.
+    Transfer,
+    /// "Fração em Ativos": a fração vai para o leilão.
+    FractionToAuction,
+    /// "Leilão de Fração": a fração foi vendida no leilão.
+    FractionAuction,
     Unknown(String),
 }
 
@@ -29,6 +36,9 @@ impl MovementKind {
             "desdobro" => Self::Split,
             "grupamento" => Self::ReverseSplit,
             "bonificacao em ativos" => Self::Bonus,
+            "transferencia" => Self::Transfer,
+            "fracao em ativos" => Self::FractionToAuction,
+            "leilao de fracao" => Self::FractionAuction,
             _ => Self::Unknown(text.trim().to_string()),
         }
     }

@@ -23,6 +23,9 @@ pub enum LedgerEvent {
     SetPosition { qty: Decimal, avg_price: Decimal },
     /// Entrada por transferência externa (exige custo unitário de aquisição positivo).
     TransferIn { qty: Decimal, unit_cost: Option<Decimal> },
+    /// Entrada que herda o custo de saídas do mesmo dia (fração da unit desmembrada em ON/PN,
+    /// troca de custódia): `total_cost` é a parte do custo que saiu e pode ser zero.
+    InheritedIn { qty: Decimal, total_cost: Decimal },
     /// Saída por transferência externa (retira quantidade ao PM atual do CPF, sem realizar lucro).
     TransferOut { qty: Decimal },
 }

@@ -135,6 +135,17 @@ pub fn apply(pos: &Position, ev: &LedgerEvent) -> Result<(Position, Option<Reali
                 None,
             ))
         }
+        LedgerEvent::InheritedIn { qty, total_cost } => {
+            positive(qty, "quantidade")?;
+            non_negative(total_cost, "custo herdado")?;
+            Ok((
+                Position {
+                    qty: pos.qty + qty,
+                    total_cost: pos.total_cost + total_cost,
+                },
+                None,
+            ))
+        }
         LedgerEvent::TransferOut { qty } => {
             positive(qty, "quantidade")?;
             if qty > pos.qty {

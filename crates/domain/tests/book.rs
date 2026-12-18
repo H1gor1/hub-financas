@@ -211,3 +211,27 @@ fn internal_transfer_moves_account_qty_preserving_cpf_average_price() {
     assert_eq!(book.account_qty(2), dec!(200));
     assert_eq!(book.position().total_cost, dec!(8000));
 }
+
+#[test]
+fn inherited_in_adds_quantity_with_the_cost_that_left_even_zero() {
+    let mut book = Book::default();
+    book.apply(
+        1,
+        &LedgerEvent::InheritedIn {
+            qty: dec!(0.15),
+            total_cost: dec!(0.52),
+        },
+    )
+    .unwrap();
+    book.apply(
+        1,
+        &LedgerEvent::InheritedIn {
+            qty: dec!(0.6),
+            total_cost: dec!(0),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(book.account_qty(1), dec!(0.75));
+    assert_eq!(book.position().total_cost, dec!(0.52));
+}
