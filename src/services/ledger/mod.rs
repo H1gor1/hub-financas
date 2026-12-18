@@ -4,6 +4,8 @@
 //! e regrava as tabelas derivadas. Recalcula o histórico inteiro do ativo: é rápido
 //! para uma carteira pessoal e evita bugs de recálculo parcial.
 
+mod inherited;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use domain::ledger::{Book, LedgerEvent};
@@ -25,21 +27,47 @@ pub struct Outcome {
 }
 
 pub async fn recalculate(asset_id: i64) -> laravel::Result<Outcome> {
-    let entries = Transaction::query()
-        .filter(Transaction::asset_id.eq(asset_id) & Transaction::deleted_at.is_null())
-        .order_by(Transaction::trade_date)
-        .order_by(Transaction::id)
-        .get()
-        .await?;
+    let outcome = recalculate_one(asset_id).await?;
+    // Quem herda custo deste ativo (ex.: ON/PN vindas da fração da unit) muda junto.
+    for dependent in inherited::dependents(asset_id).await? {
+        recalculate_one(dependent).await?;
+    }
+    Ok(outcome)
+}
 
+async fn recalculate_one(asset_id: i64) -> laravel::Result<Outcome> {
+    let entries = inherited::entries_of(asset_id).await?;
+    let costs = inherited::costs(&entries, 0).await?;
+    let replay = replay(&entries, &costs, None);
+    save(
+        asset_id,
+        &replay.snapshots,
+        &replay.gains,
+        replay.outcome.error.as_deref(),
+    )
+    .await?;
+    Ok(replay.outcome)
+}
+
+/// Resultado de aplicar os lançamentos em ordem. Função pura: o recálculo grava, o custo herdado só lê.
+struct Replay {
+    outcome: Outcome,
+    snapshots: BTreeMap<Date, Book>,
+    gains: Vec<(i64, Date, domain::ledger::RealizedGain)>,
+    /// Custo que o lançamento `stop_at` tirou da posição.
+    removed_cost: Option<rust_decimal::Decimal>,
+}
+
+fn replay(entries: &[Transaction], inherited: &inherited::Costs, stop_at: Option<i64>) -> Replay {
     let mut book = Book::default();
     let mut outcome = Outcome::default();
     let mut snapshots: BTreeMap<Date, Book> = BTreeMap::new();
     let mut gains = Vec::new();
-    let internal_transfers = group_internal_transfers(&entries);
+    let mut removed_cost = None;
+    let internal_transfers = group_internal_transfers(entries);
     let mut applied_groups = HashSet::new();
 
-    for entry in &entries {
+    for entry in entries {
         if let Some(group_id) = entry.transfer_group_id
             && matches!(entry.kind, TransactionKind::TransferIn | TransactionKind::TransferOut)
         {
@@ -73,7 +101,17 @@ pub async fn recalculate(asset_id: i64) -> laravel::Result<Outcome> {
             continue;
         }
 
-        let event = match to_event(entry) {
+        let event = match inherited.get(&entry.id) {
+            Some(Ok(total_cost)) => required(entry.quantity.as_ref(), "quantidade").map(|qty| {
+                Some(LedgerEvent::InheritedIn {
+                    qty,
+                    total_cost: *total_cost,
+                })
+            }),
+            Some(Err(message)) => Err(message.clone()),
+            None => to_event(entry),
+        };
+        let event = match event {
             Ok(Some(event)) => event,
             Ok(None) => continue,
             Err(message) => {
@@ -82,6 +120,7 @@ pub async fn recalculate(asset_id: i64) -> laravel::Result<Outcome> {
             }
         };
 
+        let cost_before = book.position().total_cost;
         match book.apply(entry.account_id, &event) {
             Ok(gain) => {
                 outcome.applied += 1;
@@ -95,10 +134,18 @@ pub async fn recalculate(asset_id: i64) -> laravel::Result<Outcome> {
                 break;
             }
         }
+        if stop_at == Some(entry.id) {
+            removed_cost = Some(cost_before - book.position().total_cost);
+            break;
+        }
     }
 
-    save(asset_id, &snapshots, &gains, outcome.error.as_deref()).await?;
-    Ok(outcome)
+    Replay {
+        outcome,
+        snapshots,
+        gains,
+        removed_cost,
+    }
 }
 
 /// Converte um lançamento em evento do livro. `Ok(None)` = tipo que não mexe na posição (provento, taxa...).
